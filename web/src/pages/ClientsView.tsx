@@ -1,0 +1,1126 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertTriangle,
+  Archive,
+  ArrowLeft,
+  Building2,
+  Check,
+  Copy,
+  Home,
+  KeyRound,
+  MessageSquare,
+  Navigation,
+  PauseCircle,
+  Pencil,
+  Phone,
+  PlayCircle,
+  Plus,
+  Search,
+  Tag,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  dollarsToCents,
+  formatCents,
+  WEEKDAYS,
+  type ClientRecord,
+  type ContactMethod,
+  type PropertyRecord,
+  type PropertyStatus,
+  type ServiceCatalogItem,
+  type UpsertClientInput,
+  type UpsertPropertyInput,
+} from '../lib/api';
+import { openMapsNavigation, openPhoneCall, openSMS } from '../lib/platform';
+
+type SubTab = 'clients' | 'catalog';
+
+export function ClientsView() {
+  const qc = useQueryClient();
+  const [subTab, setSubTab] = useState<SubTab>('clients');
+  const [search, setSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+
+  // Modals
+  const [editingClient, setEditingClient] = useState<ClientRecord | 'new' | null>(null);
+  const [editingProperty, setEditingProperty] = useState<
+    { clientId: string; property: PropertyRecord | null } | null
+  >(null);
+  const [editingCatalog, setEditingCatalog] = useState<ServiceCatalogItem | 'new' | null>(null);
+  const [copiedGateId, setCopiedGateId] = useState<string | null>(null);
+
+  const clientsQuery = useQuery({
+    queryKey: ['clients', search, showArchived],
+    queryFn: () => api.listClients(search, showArchived),
+  });
+
+  const detailQuery = useQuery({
+    queryKey: ['client', selectedClientId],
+    queryFn: () => api.getClient(selectedClientId!),
+    enabled: selectedClientId !== null,
+  });
+
+  const catalogQuery = useQuery({
+    queryKey: ['catalog'],
+    queryFn: () => api.listCatalog(false),
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      api.archiveClient(id, archived),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ['clients'] });
+      void qc.invalidateQueries({ queryKey: ['client', vars.id] });
+    },
+  });
+
+  const quickTogglePropStatus = useMutation({
+    mutationFn: (prop: PropertyRecord) => {
+      const nextStatus: PropertyStatus = prop.status === 'active' ? 'paused' : 'active';
+      return api.updateProperty(prop.id, {
+        label: prop.label ?? '',
+        address_line1: prop.address_line1,
+        address_line2: prop.address_line2 ?? '',
+        city: prop.city,
+        state: prop.state,
+        postal_code: prop.postal_code,
+        gate_code: prop.gate_code ?? '',
+        has_dog_warning: prop.has_dog_warning,
+        hazard_notes: prop.hazard_notes ?? '',
+        service_notes: prop.service_notes ?? '',
+        default_rate_cents: prop.default_rate_cents,
+        default_service_day: prop.default_service_day ?? null,
+        status: nextStatus,
+      });
+    },
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ['client', updated.client_id] });
+      void qc.invalidateQueries({ queryKey: ['clients'] });
+    },
+  });
+
+  const deactivateCatalogMutation = useMutation({
+    mutationFn: (id: string) => api.deactivateCatalogItem(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+    },
+  });
+
+  async function copyGateCode(propId: string, code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedGateId(propId);
+      setTimeout(() => setCopiedGateId((prev) => (prev === propId ? null : prev)), 1500);
+    } catch {
+      // Clipboard may be restricted in non-HTTPS contexts
+    }
+  }
+
+  // ============================================================
+  // CLIENT DETAIL SCREEN (MULTI-PROPERTY + AUDIT TRAIL)
+  // ============================================================
+  if (selectedClientId) {
+    const detail = detailQuery.data;
+    const c = detail?.client;
+
+    return (
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={() => setSelectedClientId(null)}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#14532d] hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          All Clients
+        </button>
+
+        {detailQuery.isLoading || !c ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
+            Loading client profile…
+          </div>
+        ) : (
+          <>
+            {/* Client Profile Card */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-xl font-bold text-[#0f1f17]">{c.full_name}</h2>
+                    {c.is_archived && (
+                      <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                        Archived
+                      </span>
+                    )}
+                  </div>
+                  {c.company_name && (
+                    <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-600">
+                      <Building2 className="h-4 w-4 shrink-0" />
+                      <span>{c.company_name}</span>
+                    </div>
+                  )}
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                    {c.phone && <span>{c.phone}</span>}
+                    {c.email && <span>{c.email}</span>}
+                    <span className="uppercase font-semibold text-emerald-800">
+                      Prefers {c.preferred_contact}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditingClient(c)}
+                    className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      archiveMutation.mutate({ id: c.id, archived: !c.is_archived })
+                    }
+                    className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-amber-50 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    {c.is_archived ? 'Restore' : 'Archive'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 1-Tap Field Contact Strip */}
+              {c.phone && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openPhoneCall(c.phone!)}
+                    className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] font-semibold text-sm flex items-center justify-center gap-2"
+                  >
+                    <Phone className="h-4 w-4" />
+                    Call Client
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSMS(c.phone!)}
+                    className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] font-semibold text-sm flex items-center justify-center gap-2"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    Text (SMS)
+                  </button>
+                </div>
+              )}
+
+              {c.billing_notes && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm text-slate-700">
+                  <span className="font-semibold text-slate-900">Billing notes: </span>
+                  {c.billing_notes}
+                </div>
+              )}
+            </div>
+
+            {/* Multi-Property List */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-[#0f1f17]">
+                  Properties ({detail.properties.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingProperty({ clientId: c.id, property: null })}
+                  className="h-10 px-3.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Property
+                </button>
+              </div>
+
+              {detail.properties.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                  No properties yet. Add this client&apos;s first house or commercial lot above.
+                </div>
+              ) : (
+                detail.properties.map((prop) => {
+                  const fullAddress = [
+                    prop.address_line1,
+                    prop.address_line2,
+                    `${prop.city}, ${prop.state} ${prop.postal_code}`,
+                  ]
+                    .filter(Boolean)
+                    .join(', ');
+
+                  return (
+                    <div
+                      key={prop.id}
+                      className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs"
+                    >
+                      {/* High-Contrast RED Dog / Hazard Warning Banner */}
+                      {(prop.has_dog_warning || prop.hazard_notes) && (
+                        <div className="rounded-xl bg-red-50 border-2 border-red-300 px-3.5 py-2.5 flex items-start gap-2.5 text-red-950">
+                          <AlertTriangle className="h-5 w-5 text-red-700 shrink-0 mt-0.5" />
+                          <div className="text-sm leading-snug">
+                            <span className="font-bold uppercase tracking-wide text-red-800">
+                              {prop.has_dog_warning ? 'Dog / Hazard Warning' : 'Property Hazard'}
+                            </span>
+                            {prop.hazard_notes && <p className="mt-0.5">{prop.hazard_notes}</p>}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-base text-[#0f1f17]">
+                              {prop.label || prop.address_line1}
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                                prop.status === 'active'
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : prop.status === 'paused'
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {prop.status}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-600 mt-0.5">{fullAddress}</p>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="text-lg font-bold text-[#14532d]">
+                            {formatCents(prop.default_rate_cents)}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {prop.default_service_day != null
+                              ? `Default: ${WEEKDAYS[prop.default_service_day]}`
+                              : 'Flexible day'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Gate Code & Service Notes */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {prop.gate_code && (
+                          <button
+                            type="button"
+                            onClick={() => void copyGateCode(prop.id, prop.gate_code!)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 py-1.5 text-xs font-mono font-bold text-slate-900"
+                            title="Tap to copy gate code"
+                          >
+                            <KeyRound className="h-3.5 w-3.5 text-slate-700" />
+                            Gate: {prop.gate_code}
+                            {copiedGateId === prop.id ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-700" />
+                            ) : (
+                              <Copy className="h-3 w-3 text-slate-500" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {prop.service_notes && (
+                        <p className="text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200">
+                          {prop.service_notes}
+                        </p>
+                      )}
+
+                      {/* Property Quick Actions */}
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openMapsNavigation(fullAddress, prop.lat, prop.lng)}
+                          className="flex-1 min-w-[130px] h-11 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <Navigation className="h-4 w-4" />
+                          Navigate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => quickTogglePropStatus.mutate(prop)}
+                          className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
+                        >
+                          {prop.status === 'active' ? (
+                            <>
+                              <PauseCircle className="h-4 w-4 text-amber-700" />
+                              Pause
+                            </>
+                          ) : (
+                            <>
+                              <PlayCircle className="h-4 w-4 text-emerald-700" />
+                              Resume
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingProperty({ clientId: c.id, property: prop })
+                          }
+                          className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
+                        >
+                          <Pencil className="h-4 w-4" />
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Entity Audit History */}
+            {detail.audit_logs.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                <h3 className="text-sm font-bold text-slate-800">Client Audit Trail</h3>
+                <ul className="divide-y divide-slate-100">
+                  {detail.audit_logs.map((log) => (
+                    <li
+                      key={log.id}
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-mono font-semibold bg-slate-100 px-2 py-0.5 rounded">
+                        {log.action}
+                      </span>
+                      <span className="text-slate-500">
+                        {new Date(log.created_at).toLocaleString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+
+        {editingClient && (
+          <ClientFormModal
+            initial={editingClient === 'new' ? null : editingClient}
+            onClose={() => setEditingClient(null)}
+            onSaved={(saved) => {
+              setEditingClient(null);
+              void qc.invalidateQueries({ queryKey: ['clients'] });
+              void qc.invalidateQueries({ queryKey: ['client', saved.id] });
+            }}
+          />
+        )}
+
+        {editingProperty && (
+          <PropertyFormModal
+            clientId={editingProperty.clientId}
+            initial={editingProperty.property}
+            onClose={() => setEditingProperty(null)}
+            onSaved={() => {
+              setEditingProperty(null);
+              void qc.invalidateQueries({ queryKey: ['client', editingProperty.clientId] });
+              void qc.invalidateQueries({ queryKey: ['clients'] });
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================
+  // MAIN CLIENTS & SERVICE CATALOG VIEW
+  // ============================================================
+  return (
+    <div className="space-y-4">
+      {/* Sub-navigation: Clients vs. Service Catalog */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
+          <button
+            type="button"
+            onClick={() => setSubTab('clients')}
+            className={`h-9 px-3.5 rounded-lg text-sm font-semibold transition ${
+              subTab === 'clients'
+                ? 'bg-[#14532d] text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Clients ({clientsQuery.data?.items.length ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('catalog')}
+            className={`h-9 px-3.5 rounded-lg text-sm font-semibold transition ${
+              subTab === 'catalog'
+                ? 'bg-[#14532d] text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Service Catalog ({catalogQuery.data?.items.length ?? 0})
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            subTab === 'clients' ? setEditingClient('new') : setEditingCatalog('new')
+          }
+          className="h-11 px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs"
+        >
+          <Plus className="h-4 w-4" />
+          {subTab === 'clients' ? 'Client' : 'Service'}
+        </button>
+      </div>
+
+      {subTab === 'clients' ? (
+        <>
+          {/* Search & Archived Filter */}
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search name, company, phone…"
+                className="w-full h-12 rounded-xl bg-white border border-slate-300 pl-10 pr-3.5 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className={`h-12 px-3.5 rounded-xl border text-xs font-semibold shrink-0 ${
+                showArchived
+                  ? 'bg-slate-800 border-slate-800 text-white'
+                  : 'bg-white border-slate-300 text-slate-700'
+              }`}
+            >
+              Archived
+            </button>
+          </div>
+
+          {clientsQuery.isLoading ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
+              Loading clients…
+            </div>
+          ) : (clientsQuery.data?.items.length ?? 0) === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
+              <p className="font-semibold text-slate-800">No clients found</p>
+              <p className="text-sm text-slate-500">
+                Add your first landscaping client and their property address to get started.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {clientsQuery.data?.items.map((client) => (
+                <div
+                  key={client.id}
+                  onClick={() => setSelectedClientId(client.id)}
+                  className="bg-white rounded-2xl border border-slate-200 hover:border-emerald-400 p-4 flex items-center justify-between gap-3 cursor-pointer transition active:scale-[0.995]"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-base text-[#0f1f17] truncate">
+                        {client.full_name}
+                      </span>
+                      {client.is_archived && (
+                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          Archived
+                        </span>
+                      )}
+                      {client.any_dog_warning && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                          <AlertTriangle className="h-3 w-3" />
+                          DOG
+                        </span>
+                      )}
+                    </div>
+                    {client.company_name && (
+                      <div className="text-xs text-slate-600 truncate">{client.company_name}</div>
+                    )}
+                    <div className="flex items-center gap-3 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                        <Home className="h-3.5 w-3.5 text-emerald-700" />
+                        {client.property_count}{' '}
+                        {client.property_count === 1 ? 'property' : 'properties'}
+                      </span>
+                      {client.phone && <span>{client.phone}</span>}
+                    </div>
+                  </div>
+
+                  {/* Quick 1-tap Call/SMS buttons */}
+                  {client.phone && (
+                    <div
+                      className="flex items-center gap-1.5 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openPhoneCall(client.phone!)}
+                        className="h-11 w-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] flex items-center justify-center"
+                        title={`Call ${client.full_name}`}
+                        aria-label={`Call ${client.full_name}`}
+                      >
+                        <Phone className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openSMS(client.phone!)}
+                        className="h-11 w-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] flex items-center justify-center"
+                        title={`Text ${client.full_name}`}
+                        aria-label={`Text ${client.full_name}`}
+                      >
+                        <MessageSquare className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        /* Service Catalog View */
+        <div className="space-y-2.5">
+          <p className="text-sm text-slate-600">
+            Reusable add-on services (hedge trimming, leaf bagging, mulch) for 1-tap job line items.
+          </p>
+          {catalogQuery.isLoading ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
+              Loading service catalog…
+            </div>
+          ) : (catalogQuery.data?.items.length ?? 0) === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+              No add-on services yet. Tap <strong>+ Service</strong> to add presets.
+            </div>
+          ) : (
+            catalogQuery.data?.items.map((item) => (
+              <div
+                key={item.id}
+                className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-10 w-10 rounded-xl bg-emerald-50 text-[#14532d] flex items-center justify-center shrink-0">
+                    <Tag className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-[#0f1f17] truncate">{item.name}</div>
+                    <div className="text-xs text-slate-500">
+                      {formatCents(item.default_price_cents)} ·{' '}
+                      {item.is_taxable ? 'Taxable' : 'Non-taxable'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCatalog(item)}
+                    className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deactivateCatalogMutation.mutate(item.id)}
+                    className="h-10 px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {editingClient && (
+        <ClientFormModal
+          initial={editingClient === 'new' ? null : editingClient}
+          onClose={() => setEditingClient(null)}
+          onSaved={(saved) => {
+            setEditingClient(null);
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            setSelectedClientId(saved.id);
+          }}
+        />
+      )}
+
+      {editingCatalog && (
+        <CatalogFormModal
+          initial={editingCatalog === 'new' ? null : editingCatalog}
+          onClose={() => setEditingCatalog(null)}
+          onSaved={() => {
+            setEditingCatalog(null);
+            void qc.invalidateQueries({ queryKey: ['catalog'] });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// MODALS
+// ============================================================
+
+function ClientFormModal({
+  initial,
+  onClose,
+  onSaved,
+}: {
+  initial: ClientRecord | null;
+  onClose: () => void;
+  onSaved: (c: ClientRecord) => void;
+}) {
+  const [fullName, setFullName] = useState(initial?.full_name ?? '');
+  const [companyName, setCompanyName] = useState(initial?.company_name ?? '');
+  const [phone, setPhone] = useState(initial?.phone ?? '');
+  const [email, setEmail] = useState(initial?.email ?? '');
+  const [preferredContact, setPreferredContact] = useState<ContactMethod>(
+    initial?.preferred_contact ?? 'sms',
+  );
+  const [billingNotes, setBillingNotes] = useState(initial?.billing_notes ?? '');
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setSaving(true);
+    try {
+      const payload: UpsertClientInput = {
+        full_name: fullName,
+        company_name: companyName,
+        phone,
+        email,
+        preferred_contact: preferredContact,
+        billing_notes: billingNotes,
+      };
+      const saved = initial
+        ? await api.updateClient(initial.id, payload)
+        : await api.createClient(payload);
+      onSaved(saved);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Failed to save client');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell title={initial ? 'Edit Client' : 'New Client'} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
+        <div>
+          <label className="block text-sm font-semibold mb-1">Full Name *</label>
+          <input
+            required
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Elena Morales"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Company / HOA (optional)</label>
+          <input
+            value={companyName}
+            onChange={(e) => setCompanyName(e.target.value)}
+            placeholder="Vance Rental Properties LLC"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-semibold mb-1">Phone</label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="512-555-0142"
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">Preferred Contact</label>
+            <select
+              value={preferredContact}
+              onChange={(e) => setPreferredContact(e.target.value as ContactMethod)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+            >
+              <option value="sms">Text (SMS)</option>
+              <option value="call">Phone Call</option>
+              <option value="email">Email</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Email</label>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="client@example.com"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Billing Notes</label>
+          <textarea
+            rows={2}
+            value={billingNotes}
+            onChange={(e) => setBillingNotes(e.target.value)}
+            placeholder="Pays monthly by check, prefers Zelle receipts…"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
+        >
+          {saving ? 'Saving…' : initial ? 'Save Changes' : 'Create Client'}
+        </button>
+      </form>
+    </ModalShell>
+  );
+}
+
+function PropertyFormModal({
+  clientId,
+  initial,
+  onClose,
+  onSaved,
+}: {
+  clientId: string;
+  initial: PropertyRecord | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [label, setLabel] = useState(initial?.label ?? '');
+  const [address1, setAddress1] = useState(initial?.address_line1 ?? '');
+  const [address2, setAddress2] = useState(initial?.address_line2 ?? '');
+  const [city, setCity] = useState(initial?.city ?? '');
+  const [state, setState] = useState(initial?.state ?? '');
+  const [postalCode, setPostalCode] = useState(initial?.postal_code ?? '');
+  const [rateDollars, setRateDollars] = useState(
+    initial ? (initial.default_rate_cents / 100).toFixed(2) : '60.00',
+  );
+  const [serviceDay, setServiceDay] = useState<string>(
+    initial?.default_service_day != null ? String(initial.default_service_day) : '',
+  );
+  const [gateCode, setGateCode] = useState(initial?.gate_code ?? '');
+  const [hasDogWarning, setHasDogWarning] = useState(initial?.has_dog_warning ?? false);
+  const [hazardNotes, setHazardNotes] = useState(initial?.hazard_notes ?? '');
+  const [serviceNotes, setServiceNotes] = useState(initial?.service_notes ?? '');
+  const [status, setStatus] = useState<PropertyStatus>(initial?.status ?? 'active');
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setSaving(true);
+    try {
+      const payload: UpsertPropertyInput = {
+        label,
+        address_line1: address1,
+        address_line2: address2,
+        city,
+        state,
+        postal_code: postalCode,
+        gate_code: gateCode,
+        has_dog_warning: hasDogWarning,
+        hazard_notes: hazardNotes,
+        service_notes: serviceNotes,
+        default_rate_cents: dollarsToCents(rateDollars),
+        default_service_day: serviceDay === '' ? null : Number(serviceDay),
+        status,
+      };
+      if (initial) {
+        await api.updateProperty(initial.id, payload);
+      } else {
+        await api.createProperty(clientId, payload);
+      }
+      onSaved();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Failed to save property');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell title={initial ? 'Edit Property' : 'Add Property'} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-semibold mb-1">Property Label</label>
+            <input
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="Main Residence / Rental #2"
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">Status</label>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as PropertyStatus)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+            >
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Street Address *</label>
+          <input
+            required
+            value={address1}
+            onChange={(e) => setAddress1(e.target.value)}
+            placeholder="1428 Cedar Ridge Dr"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Unit / Suite (optional)</label>
+          <input
+            value={address2}
+            onChange={(e) => setAddress2(e.target.value)}
+            placeholder="Unit B"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="col-span-1">
+            <label className="block text-sm font-semibold mb-1">City *</label>
+            <input
+              required
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              placeholder="Austin"
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">State *</label>
+            <input
+              required
+              value={state}
+              onChange={(e) => setState(e.target.value)}
+              placeholder="TX"
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">ZIP *</label>
+            <input
+              required
+              value={postalCode}
+              onChange={(e) => setPostalCode(e.target.value)}
+              placeholder="78745"
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-semibold mb-1">Standard Cut Rate ($) *</label>
+            <input
+              required
+              type="number"
+              step="0.01"
+              min="0"
+              value={rateDollars}
+              onChange={(e) => setRateDollars(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">Default Service Day</label>
+            <select
+              value={serviceDay}
+              onChange={(e) => setServiceDay(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+            >
+              <option value="">Flexible</option>
+              {WEEKDAYS.map((day, idx) => (
+                <option key={day} value={idx}>
+                  {day}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Gate Code / Lock Info</label>
+          <input
+            value={gateCode}
+            onChange={(e) => setGateCode(e.target.value)}
+            placeholder="4829# or Padlock 1104"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
+          />
+        </div>
+        <label className="flex items-center gap-3 rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={hasDogWarning}
+            onChange={(e) => setHasDogWarning(e.target.checked)}
+            className="h-5 w-5 accent-red-700"
+          />
+          <span className="text-sm font-bold text-red-900">
+            Dog Warning (shows high-contrast red alert banner on routes)
+          </span>
+        </label>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Hazard / Dog Notes</label>
+          <textarea
+            rows={2}
+            value={hazardNotes}
+            onChange={(e) => setHazardNotes(e.target.value)}
+            placeholder="Text owner 15 min before arrival; check latch…"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Service / Mow Instructions</label>
+          <textarea
+            rows={2}
+            value={serviceNotes}
+            onChange={(e) => setServiceNotes(e.target.value)}
+            placeholder="Cut height 3.5 in, bag backyard clippings, blow patio…"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
+        >
+          {saving ? 'Saving…' : initial ? 'Save Property' : 'Add Property'}
+        </button>
+      </form>
+    </ModalShell>
+  );
+}
+
+function CatalogFormModal({
+  initial,
+  onClose,
+  onSaved,
+}: {
+  initial: ServiceCatalogItem | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? '');
+  const [priceDollars, setPriceDollars] = useState(
+    initial ? (initial.default_price_cents / 100).toFixed(2) : '40.00',
+  );
+  const [isTaxable, setIsTaxable] = useState(initial?.is_taxable ?? true);
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setSaving(true);
+    try {
+      if (initial) {
+        await api.updateCatalogItem(initial.id, {
+          name,
+          default_price_cents: dollarsToCents(priceDollars),
+          is_taxable: isTaxable,
+          is_active: true,
+        });
+      } else {
+        await api.createCatalogItem({
+          name,
+          default_price_cents: dollarsToCents(priceDollars),
+          is_taxable: isTaxable,
+        });
+      }
+      onSaved();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Failed to save service');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell title={initial ? 'Edit Add-On Service' : 'New Add-On Service'} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
+        <div>
+          <label className="block text-sm font-semibold mb-1">Service Name *</label>
+          <input
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Hedge & Bush Trimming"
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">Default Price ($) *</label>
+          <input
+            required
+            type="number"
+            step="0.01"
+            min="0"
+            value={priceDollars}
+            onChange={(e) => setPriceDollars(e.target.value)}
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
+          />
+        </div>
+        <label className="flex items-center gap-2.5 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={isTaxable}
+            onChange={(e) => setIsTaxable(e.target.checked)}
+            className="h-4 w-4 accent-emerald-700"
+          />
+          Taxable when org sales tax rate &gt; 0%
+        </label>
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
+        >
+          {saving ? 'Saving…' : initial ? 'Save Service' : 'Add Service'}
+        </button>
+      </form>
+    </ModalShell>
+  );
+}
+
+function ModalShell({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl shadow-xl">
+        <div className="sticky top-0 bg-white border-b border-slate-200 px-5 py-4 flex items-center justify-between">
+          <h3 className="text-lg font-bold text-[#0f1f17]">{title}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 w-9 rounded-lg hover:bg-slate-100 flex items-center justify-center"
+            aria-label="Close"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}

@@ -12,27 +12,51 @@ import (
 
 type Querier interface {
 	ConsumeRecoveryCode(ctx context.Context, arg ConsumeRecoveryCodeParams) (uuid.UUID, error)
+	CountClientsByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountNonDemoOrganizations(ctx context.Context) (int64, error)
+	CreateClient(ctx context.Context, arg CreateClientParams) (Client, error)
 	CreateOrgMembership(ctx context.Context, arg CreateOrgMembershipParams) (OrgMembership, error)
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
+	CreateProperty(ctx context.Context, arg CreatePropertyParams) (Property, error)
+	CreateServiceCatalogItem(ctx context.Context, arg CreateServiceCatalogItemParams) (ServiceCatalog, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeactivateServiceCatalogItem(ctx context.Context, arg DeactivateServiceCatalogItemParams) (ServiceCatalog, error)
 	DeleteUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
 	EnableUserTOTP(ctx context.Context, id uuid.UUID) error
 	GetActiveSessionByTokenHash(ctx context.Context, tokenHash []byte) (GetActiveSessionByTokenHashRow, error)
+	GetClientByID(ctx context.Context, arg GetClientByIDParams) (Client, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
 	GetPrimaryMembershipByUser(ctx context.Context, userID uuid.UUID) (GetPrimaryMembershipByUserRow, error)
+	GetPropertyByID(ctx context.Context, arg GetPropertyByIDParams) (Property, error)
+	GetServiceCatalogItemByID(ctx context.Context, arg GetServiceCatalogItemByIDParams) (ServiceCatalog, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) (AuditLog, error)
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
+	// ============================================================
+	// CLIENTS
+	// ============================================================
+	ListClients(ctx context.Context, arg ListClientsParams) ([]ListClientsRow, error)
 	ListEntityAuditLogs(ctx context.Context, arg ListEntityAuditLogsParams) ([]AuditLog, error)
+	// ============================================================
+	// PROPERTIES (MULTI-PROPERTY PER CLIENT)
+	// ============================================================
+	ListPropertiesByClient(ctx context.Context, arg ListPropertiesByClientParams) ([]Property, error)
 	ListRecentAuditLogs(ctx context.Context, arg ListRecentAuditLogsParams) ([]AuditLog, error)
+	// ============================================================
+	// SERVICE CATALOG (ADD-ON PRESETS)
+	// ============================================================
+	ListServiceCatalog(ctx context.Context, arg ListServiceCatalogParams) ([]ServiceCatalog, error)
 	RevokeAllUserSessions(ctx context.Context, userID uuid.UUID) error
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	SetClientArchived(ctx context.Context, arg SetClientArchivedParams) (Client, error)
 	SetUserTOTPPendingSecret(ctx context.Context, arg SetUserTOTPPendingSecretParams) error
+	UpdateClient(ctx context.Context, arg UpdateClientParams) (Client, error)
+	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)
+	UpdateServiceCatalogItem(ctx context.Context, arg UpdateServiceCatalogItemParams) (ServiceCatalog, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -289,6 +289,9 @@ func (s *Server) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to initialize demo workspace")
 		return
 	}
+	if err := s.seedDemoCRMIfEmpty(r.Context(), org.ID, user.ID); err != nil {
+		s.logger.Error("seed demo CRM failed", slog.Any("err", err))
+	}
 
 	ip := ClientIP(r, s.cfg.TrustedProxies)
 	rawToken, err := s.createSessionTx(r.Context(), s.queries, user.ID, org.ID, r.UserAgent(), ip)

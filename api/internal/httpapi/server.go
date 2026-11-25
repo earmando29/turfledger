@@ -81,9 +81,28 @@ func (s *Server) routes() {
 			priv.Post("/auth/totp/confirm", s.handleTOTPConfirm)
 			priv.Post("/auth/totp/disable", s.handleTOTPDisable)
 
-			// Owner/Admin audit inspection
-			priv.With(RequireRoles(sqlc.OrgRoleOwner, sqlc.OrgRoleAdmin)).
-				Get("/audit-logs", s.handleListRecentAuditLogs)
+			// Owner/Admin CRM, Properties, Service Catalog & Audit
+			priv.Group(func(owner chi.Router) {
+				owner.Use(RequireRoles(sqlc.OrgRoleOwner, sqlc.OrgRoleAdmin))
+
+				owner.Get("/audit-logs", s.handleListRecentAuditLogs)
+
+				// Clients & Multi-Property CRM
+				owner.Get("/clients", s.handleListClients)
+				owner.Post("/clients", s.handleCreateClient)
+				owner.Get("/clients/{id}", s.handleGetClient)
+				owner.Patch("/clients/{id}", s.handleUpdateClient)
+				owner.Post("/clients/{id}/archive", s.handleArchiveClient)
+
+				owner.Post("/clients/{id}/properties", s.handleCreateProperty)
+				owner.Patch("/properties/{id}", s.handleUpdateProperty)
+
+				// Service Catalog (add-on presets)
+				owner.Get("/catalog", s.handleListCatalog)
+				owner.Post("/catalog", s.handleCreateCatalogItem)
+				owner.Patch("/catalog/{id}", s.handleUpdateCatalogItem)
+				owner.Delete("/catalog/{id}", s.handleDeactivateCatalogItem)
+			})
 		})
 	})
 

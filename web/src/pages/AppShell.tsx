@@ -14,12 +14,13 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { ClientsView } from './ClientsView';
 
 type Tab = 'today' | 'schedule' | 'clients' | 'ledger';
 
 export function AppShell() {
   const { session, logout, refresh } = useAuth();
-  const [tab, setTab] = useState<Tab>('today');
+  const [tab, setTab] = useState<Tab>('clients');
   const [showSecurity, setShowSecurity] = useState(false);
   const [isOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
@@ -268,27 +269,26 @@ export function AppShell() {
               )}
             </div>
           </section>
+        ) : tab === 'clients' ? (
+          <ClientsView />
         ) : (
           <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
             <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-900">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Milestone 1 Foundation Live
+              Milestone 2 Live · Clients &amp; Properties Ready
             </div>
             <h2 className="text-xl font-bold capitalize">
               {tab === 'today' && "Today's Route"}
               {tab === 'schedule' && 'Weekly Schedule & Recurrence'}
-              {tab === 'clients' && 'Clients & Properties CRM'}
               {tab === 'ledger' && 'Client Ledger & Payments'}
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
               {tab === 'today' &&
-                'Ready for Milestone 3: drag-and-drop stop ordering, 1-tap Navigate/Call/SMS, Rain-Day Bulk Push, and instant post-cut completion.'}
+                'Coming in Milestone 3: drag-and-drop stop ordering, 1-tap Navigate/Call/SMS, Rain-Day Bulk Push, and instant post-cut completion.'}
               {tab === 'schedule' &&
-                'Ready for Milestone 3: weekly/biweekly/custom recurrence rules with rolling-horizon job generation that preserves historical snapshots.'}
-              {tab === 'clients' &&
-                'Ready for Milestone 2: multi-property CRM with gate codes, red dog/hazard warning banners, standard cut rates, and service catalog presets.'}
+                'Coming in Milestone 3: weekly/biweekly/custom recurrence rules with rolling-horizon job generation that preserves historical snapshots.'}
               {tab === 'ledger' &&
-                'Ready for Milestone 4: Client Ledger bookkeeping with lump-sum check allocation, partial payments, void-only audit protection, and outstanding balances.'}
+                'Coming in Milestone 4: Client Ledger bookkeeping with lump-sum check allocation, partial payments, void-only audit protection, and outstanding balances.'}
             </p>
           </section>
         )}
