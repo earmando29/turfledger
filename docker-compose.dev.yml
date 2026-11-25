@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: turfledger-dev-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: turfledger
+      POSTGRES_USER: turfledger
+      POSTGRES_PASSWORD: turfledger_dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg_dev_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U turfledger -d turfledger"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pg_dev_data:

@@ -1,0 +1,111 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: turfledger-db
+    restart: unless-stopped
+    user: "70:70"
+    environment:
+      POSTGRES_DB: turfledger
+      POSTGRES_USER: turfledger
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=64MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "effective_cache_size=192MB"
+      - "-c"
+      - "max_connections=30"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    secrets:
+      - db_password
+    networks:
+      - db_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U turfledger -d turfledger"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    # Release-only deployment: built & pushed by GitHub Actions to GHCR (never build on server)
+    # Pin a release tag in .env: TURFLEDGER_VERSION=v0.1.0
+    image: ghcr.io/earmando29/turfledger:${TURFLEDGER_VERSION:-latest}
+    pull_policy: always
+    container_name: turfledger-app
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      APP_PUBLIC_URL: "https://turf.peanutdevs.com"
+      DB_HOST: postgres
+      DB_NAME: turfledger
+      DB_USER: turfledger
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      APP_ENC_KEY_FILE: /run/secrets/app_enc_key
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_DIR: /data/media
+      DEMO_MODE_ENABLED: "true"
+      DEMO_RESET_CRON: "0 3 * * *"
+    volumes:
+      - media_data:/data/media
+    secrets:
+      - db_password
+      - app_enc_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db_internal
+      - edge_net
+    healthcheck:
+      test: ["/turfledger", "healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: turfledger-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/cf_tunnel_token
+    secrets:
+      - cf_tunnel_token
+    networks:
+      - edge_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+
+networks:
+  db_internal:
+    internal: true
+  edge_net:
+
+volumes:
+  pg_data:
+  media_data:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  app_enc_key:
+    file: ./secrets/app_enc_key.txt
+  cf_tunnel_token:
+    file: ./secrets/cf_tunnel_token.txt

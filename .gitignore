@@ -1,0 +1,34 @@
+# Environment & secrets
+.env
+.env.local
+secrets/
+*.pem
+*.key
+
+# Go
+/api/bin/
+/api/turfledger
+/api/coverage.out
+
+# Embedded frontend build output (keep placeholder in git, ignore built assets)
+/api/internal/webembed/dist/assets/
+/api/internal/webembed/dist/*.js
+/api/internal/webembed/dist/*.css
+/api/internal/webembed/dist/*.webmanifest
+/api/internal/webembed/dist/*.svg
+/api/internal/webembed/dist/*.png
+
+# Web / Node
+/web/node_modules/
+/web/dist/
+/web/.vite/
+npm-debug.log*
+
+# Local dev data
+/data/
+*.dump
+
+# OS / Editors
+.DS_Store
+.idea/
+.vscode/

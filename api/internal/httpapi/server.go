@@ -1,0 +1,126 @@
+package httpapi
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/peanutdevs/turfledger/api/internal/config"
+	"github.com/peanutdevs/turfledger/api/internal/db/sqlc"
+	"github.com/peanutdevs/turfledger/api/internal/storage"
+	"github.com/peanutdevs/turfledger/api/internal/webembed"
+	"golang.org/x/time/rate"
+)
+
+// Server wires HTTP routes, middleware, database access, and object storage.
+type Server struct {
+	cfg         config.Config
+	pool        *pgxpool.Pool
+	queries     *sqlc.Queries
+	store       storage.ObjectStore
+	logger      *slog.Logger
+	authLimiter *ipRateLimiter
+	router      chi.Router
+}
+
+// NewServer constructs the configured HTTP router (API + embedded Vite PWA).
+func NewServer(cfg config.Config, pool *pgxpool.Pool, store storage.ObjectStore, logger *slog.Logger) *Server {
+	s := &Server{
+		cfg:         cfg,
+		pool:        pool,
+		queries:     sqlc.New(pool),
+		store:       store,
+		logger:      logger,
+		authLimiter: newIPRateLimiter(rate.Every(6*time.Second), 8), // ~10 req/min burst 8
+	}
+	s.routes()
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.router.ServeHTTP(w, r)
+}
+
+func (s *Server) routes() {
+	r := chi.NewRouter()
+
+	r.Use(middleware.RequestID)
+	r.Use(middleware.Recoverer)
+	r.Use(SecurityHeaders(s.cfg.IsProd()))
+	r.Use(s.requestLogger)
+
+	// API v1
+	r.Route("/api/v1", func(api chi.Router) {
+		api.Use(middleware.Timeout(30 * time.Second))
+
+		// Public healthcheck for Docker/Cloudflare probes
+		api.Get("/healthz", s.handleHealthz)
+
+		// Public auth endpoints (CSRF + rate limited on mutations)
+		api.Get("/auth/status", s.handleAuthStatus)
+		api.Group(func(pub chi.Router) {
+			pub.Use(RequireCSRF)
+			pub.Use(s.RateLimitAuth)
+			pub.Post("/auth/bootstrap", s.handleBootstrap)
+			pub.Post("/auth/login", s.handleLogin)
+			pub.Post("/auth/demo", s.handleDemoLogin)
+		})
+
+		// Authenticated endpoints
+		api.Group(func(priv chi.Router) {
+			priv.Use(s.RequireAuth)
+			priv.Use(RequireCSRF)
+
+			priv.Get("/auth/me", s.handleMe)
+			priv.Post("/auth/logout", s.handleLogout)
+			priv.Post("/auth/totp/setup", s.handleTOTPSetup)
+			priv.Post("/auth/totp/confirm", s.handleTOTPConfirm)
+			priv.Post("/auth/totp/disable", s.handleTOTPDisable)
+
+			// Owner/Admin audit inspection
+			priv.With(RequireRoles(sqlc.OrgRoleOwner, sqlc.OrgRoleAdmin)).
+				Get("/audit-logs", s.handleListRecentAuditLogs)
+		})
+	})
+
+	// Serve embedded Vite PWA for all non-API routes
+	r.Handle("/*", webembed.Handler())
+
+	s.router = r
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.pool.Ping(ctx); err != nil {
+		s.logger.Error("healthcheck db ping failed", slog.Any("err", err))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"status": "degraded",
+			"db":     "unreachable",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status": "ok",
+		"db":     "ok",
+	})
+}
+
+func (s *Server) requestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+		s.logger.Info("http_request",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", ww.Status()),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+			slog.String("ip", ClientIP(r, s.cfg.TrustedProxies)),
+		)
+	})
+}
