@@ -57,8 +57,9 @@ LIMIT 120;
 
 -- name: UpdateMediaAttachment :one
 UPDATE media_attachments
-SET is_portfolio_featured = $3,
-    caption = $4
+SET category = $3,
+    is_portfolio_featured = $4,
+    caption = $5
 WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL
 RETURNING *;
 

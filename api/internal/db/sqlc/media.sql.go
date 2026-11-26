@@ -436,23 +436,26 @@ func (q *Queries) SoftDeleteMediaAttachment(ctx context.Context, arg SoftDeleteM
 
 const updateMediaAttachment = `-- name: UpdateMediaAttachment :one
 UPDATE media_attachments
-SET is_portfolio_featured = $3,
-    caption = $4
+SET category = $3,
+    is_portfolio_featured = $4,
+    caption = $5
 WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL
 RETURNING id, organization_id, job_id, payment_id, property_id, category, is_portfolio_featured, storage_key, thumb_key, mime_type, size_bytes, sha256_hex, captured_at, gps_lat, gps_lng, caption, uploaded_by_user_id, deleted_at, created_at
 `
 
 type UpdateMediaAttachmentParams struct {
-	OrganizationID      uuid.UUID `json:"organization_id"`
-	ID                  uuid.UUID `json:"id"`
-	IsPortfolioFeatured bool      `json:"is_portfolio_featured"`
-	Caption             *string   `json:"caption"`
+	OrganizationID      uuid.UUID     `json:"organization_id"`
+	ID                  uuid.UUID     `json:"id"`
+	Category            MediaCategory `json:"category"`
+	IsPortfolioFeatured bool          `json:"is_portfolio_featured"`
+	Caption             *string       `json:"caption"`
 }
 
 func (q *Queries) UpdateMediaAttachment(ctx context.Context, arg UpdateMediaAttachmentParams) (MediaAttachment, error) {
 	row := q.db.QueryRow(ctx, updateMediaAttachment,
 		arg.OrganizationID,
 		arg.ID,
+		arg.Category,
 		arg.IsPortfolioFeatured,
 		arg.Caption,
 	)

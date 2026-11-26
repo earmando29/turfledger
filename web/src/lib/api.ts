@@ -819,7 +819,10 @@ export const api = {
   listPaymentMedia: (paymentId: string) =>
     request<{ items: MediaAttachmentItem[] }>(`/api/v1/payments/${paymentId}/media`),
   listPortfolio: () => request<{ items: MediaAttachmentItem[] }>('/api/v1/portfolio'),
-  updateMedia: (id: string, body: { is_portfolio_featured?: boolean; caption?: string }) =>
+  updateMedia: (
+    id: string,
+    body: { category?: MediaCategory; is_portfolio_featured?: boolean; caption?: string },
+  ) =>
     request<MediaAttachmentItem>(`/api/v1/media/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),

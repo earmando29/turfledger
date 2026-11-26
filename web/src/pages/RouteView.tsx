@@ -1417,7 +1417,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
           title={t('media.jobPhotosTitle')}
           subtitle={`${photosJob.client_name} · ${photosJob.address_line1}`}
           jobId={photosJob.id}
-          defaultCategory="after"
+          defaultCategory={photosJob.status === 'completed' ? 'after' : 'before'}
           onClose={() => setPhotosJob(null)}
           onChanged={() => {
             void qc.invalidateQueries({ queryKey: ['jobs'] });

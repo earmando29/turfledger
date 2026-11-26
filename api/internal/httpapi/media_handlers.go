@@ -408,6 +408,7 @@ func (s *Server) handleListPortfolio(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateMediaRequest struct {
+	Category            *string `json:"category"`
 	IsPortfolioFeatured *bool   `json:"is_portfolio_featured"`
 	Caption             *string `json:"caption"`
 }
@@ -446,11 +447,24 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nextCategory := before.Category
+	if req.Category != nil {
+		cat, ok := parseMediaCategory(*req.Category)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "validation_error", "category must be before, after, issue_damage, or payment_proof")
+			return
+		}
+		nextCategory = cat
+	}
+
 	nextFeatured := before.IsPortfolioFeatured
 	if req.IsPortfolioFeatured != nil {
 		nextFeatured = *req.IsPortfolioFeatured
+	} else if nextCategory != sqlc.MediaCategoryBefore && nextCategory != sqlc.MediaCategoryAfter {
+		// Automatically unfeature if reclassified to payment_proof or issue_damage
+		nextFeatured = false
 	}
-	if nextFeatured && before.Category != sqlc.MediaCategoryBefore && before.Category != sqlc.MediaCategoryAfter {
+	if nextFeatured && nextCategory != sqlc.MediaCategoryBefore && nextCategory != sqlc.MediaCategoryAfter {
 		writeError(w, http.StatusBadRequest, "portfolio_guardrail", "payment proof and issue/damage photos can never be featured in the portfolio gallery")
 		return
 	}
@@ -463,6 +477,7 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 	updated, err := q.UpdateMediaAttachment(r.Context(), sqlc.UpdateMediaAttachmentParams{
 		OrganizationID:      p.OrganizationID,
 		ID:                  mediaID,
+		Category:            nextCategory,
 		IsPortfolioFeatured: nextFeatured,
 		Caption:             nextCaption,
 	})
@@ -478,9 +493,17 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 		EntityType:     "media",
 		EntityID:       mediaID,
 		Action:         "media.updated",
-		Before:         map[string]any{"is_portfolio_featured": before.IsPortfolioFeatured, "caption": before.Caption},
-		After:          map[string]any{"is_portfolio_featured": updated.IsPortfolioFeatured, "caption": updated.Caption},
-		IPAddress:      ClientIP(r, s.cfg.TrustedProxies),
+		Before: map[string]any{
+			"category":              before.Category,
+			"is_portfolio_featured": before.IsPortfolioFeatured,
+			"caption":               before.Caption,
+		},
+		After: map[string]any{
+			"category":              updated.Category,
+			"is_portfolio_featured": updated.IsPortfolioFeatured,
+			"caption":               updated.Caption,
+		},
+		IPAddress: ClientIP(r, s.cfg.TrustedProxies),
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to record audit log")
 		return
