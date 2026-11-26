@@ -96,9 +96,24 @@ func (s *Server) routes() {
 				owner.Patch("/clients/{id}", s.handleUpdateClient)
 				owner.Post("/clients/{id}/archive", s.handleArchiveClient)
 
+				owner.Get("/properties/active", s.handleListActiveProperties)
 				owner.Post("/clients/{id}/properties", s.handleCreateProperty)
 				owner.Patch("/properties/{id}", s.handleUpdateProperty)
 				owner.Post("/properties/{id}/archive", s.handleArchiveProperty)
+
+				// Recurring Schedules, Jobs & Today's Route
+				owner.Get("/schedules", s.handleListSchedules)
+				owner.Post("/schedules", s.handleCreateSchedule)
+				owner.Patch("/schedules/{id}", s.handleUpdateSchedule)
+
+				owner.Get("/jobs", s.handleListJobs)
+				owner.Post("/jobs", s.handleCreateAdHocJob)
+				owner.Get("/jobs/{id}", s.handleGetJob)
+				owner.Post("/jobs/{id}/status", s.handleUpdateJobStatus)
+				owner.Post("/jobs/{id}/reschedule", s.handleRescheduleJob)
+
+				owner.Post("/routes/reorder", s.handleReorderRoute)
+				owner.Post("/routes/rain-push", s.handleRainPush)
 
 				// Service Catalog (add-on presets)
 				owner.Get("/catalog", s.handleListCatalog)

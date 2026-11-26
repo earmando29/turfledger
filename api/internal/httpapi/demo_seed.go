@@ -11,11 +11,16 @@ import (
 func i16Ptr(v int16) *int16 { return &v }
 
 // seedDemoCRMIfEmpty populates realistic landscaping clients, multi-properties (including
-// gate codes & dog hazard warnings), and service catalog add-ons for the Portfolio Demo org.
+// gate codes & dog hazard warnings), service catalog add-ons, and recurring schedules so
+// Today's Route is immediately alive in the Portfolio Demo org.
 func (s *Server) seedDemoCRMIfEmpty(ctx context.Context, orgID, actorUserID uuid.UUID) error {
 	count, err := s.queries.CountClientsByOrg(ctx, orgID)
-	if err != nil || count > 0 {
+	if err != nil {
 		return err
+	}
+	if count > 0 {
+		// Ensure existing demo orgs upgraded from Milestone 2 also receive starter schedules.
+		return s.seedDemoSchedulesIfEmpty(ctx, orgID, actorUserID)
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -204,5 +209,74 @@ func (s *Server) seedDemoCRMIfEmpty(ctx context.Context, orgID, actorUserID uuid
 		After:          map[string]int{"clients": 4, "properties": 5, "catalog_items": len(catalogPresets)},
 	})
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.seedDemoSchedulesIfEmpty(ctx, orgID, actorUserID)
+}
+
+func (s *Server) seedDemoSchedulesIfEmpty(ctx context.Context, orgID, actorUserID uuid.UUID) error {
+	schedCount, err := s.queries.CountSchedulesByOrg(ctx, orgID)
+	if err != nil || schedCount > 0 {
+		return err
+	}
+	props, err := s.queries.ListActivePropertiesByOrg(ctx, orgID)
+	if err != nil || len(props) == 0 {
+		return err
+	}
+
+	today := orgTodayDate("America/Chicago")
+	todayDow := int16(today.Weekday())
+	tomorrow := today.AddDate(0, 0, 1)
+	tomorrowDow := int16(tomorrow.Weekday())
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	// Anchor first 3 active properties on Today (weekly & biweekly) and any remaining on Tomorrow
+	// so Today's Route always opens with realistic stops ready to test.
+	for i, prop := range props {
+		kind := sqlc.RecurrenceKindWeekly
+		title := "Weekly Mow, Edge & Blow"
+		anchor := today
+		dow := todayDow
+		if i == 1 {
+			kind = sqlc.RecurrenceKindBiweekly
+			title = "Biweekly Lawn Maintenance"
+		} else if i >= 3 {
+			anchor = tomorrow
+			dow = tomorrowDow
+			title = "Weekly Lawn Service"
+		}
+		if _, err := q.CreateSchedule(ctx, sqlc.CreateScheduleParams{
+			OrganizationID: orgID,
+			PropertyID:     prop.ID,
+			Title:          title,
+			RecurrenceKind: kind,
+			DayOfWeek:      &dow,
+			AnchorDate:     pgDate(anchor),
+			IsActive:       true,
+		}); err != nil {
+			return err
+		}
+	}
+
+	_ = audit.Record(ctx, q, audit.Entry{
+		OrganizationID: orgID,
+		ActorUserID:    uuid.NullUUID{UUID: actorUserID, Valid: true},
+		ActorRole:      string(sqlc.OrgRoleOwner),
+		EntityType:     "organization",
+		EntityID:       orgID,
+		Action:         "demo.schedules_seeded",
+		After:          map[string]int{"schedules": len(props)},
+	})
+
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.materializeSchedulesForOrg(ctx, orgID, 0, today, today.AddDate(0, 0, defaultHorizonDays))
 }

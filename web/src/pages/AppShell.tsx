@@ -16,13 +16,14 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { LanguageToggle, useI18n } from '../lib/i18n';
 import { ClientsView } from './ClientsView';
+import { ScheduleView, TodayRouteView } from './RouteView';
 
 type Tab = 'today' | 'schedule' | 'clients' | 'ledger';
 
 export function AppShell() {
   const { session, logout, refresh } = useAuth();
   const { t, locale } = useI18n();
-  const [tab, setTab] = useState<Tab>('clients');
+  const [tab, setTab] = useState<Tab>('today');
   const [showSecurity, setShowSecurity] = useState(false);
   const [isOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
@@ -279,6 +280,10 @@ export function AppShell() {
               )}
             </div>
           </section>
+        ) : tab === 'today' ? (
+          <TodayRouteView />
+        ) : tab === 'schedule' ? (
+          <ScheduleView />
         ) : tab === 'clients' ? (
           <ClientsView />
         ) : (
@@ -287,16 +292,8 @@ export function AppShell() {
               <CheckCircle2 className="h-3.5 w-3.5" />
               {t('placeholder.badge')}
             </div>
-            <h2 className="text-xl font-bold">
-              {tab === 'today' && t('placeholder.todayTitle')}
-              {tab === 'schedule' && t('placeholder.scheduleTitle')}
-              {tab === 'ledger' && t('placeholder.ledgerTitle')}
-            </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {tab === 'today' && t('placeholder.todayBody')}
-              {tab === 'schedule' && t('placeholder.scheduleBody')}
-              {tab === 'ledger' && t('placeholder.ledgerBody')}
-            </p>
+            <h2 className="text-xl font-bold">{t('placeholder.ledgerTitle')}</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">{t('placeholder.ledgerBody')}</p>
           </section>
         )}
       </main>

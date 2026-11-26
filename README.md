@@ -42,7 +42,7 @@ docker compose up -d
 ## Milestones
 - [x] **Milestone 1:** Monorepo skeleton, PostgreSQL schema & migrations, `sqlc`, Argon2id sessions, TOTP 2FA, CSRF/rate-limiting, `LocalFSStore`, React Vite PWA shell, hardened Docker Compose & CI.
 - [x] **Milestone 2:** Clients & multi-property CRM, proximity-biased US address autocomplete, gate codes/dog hazard banners, property archiving, service catalog presets, and bilingual **English / Spanish (`EN` / `ES`)** UI.
-- [ ] **Milestone 3:** Rolling-horizon recurrence engine, Today's Route, drag-and-drop stop ordering, Rain-Day bulk push.
+- [x] **Milestone 3:** Rolling-horizon recurrence engine, Today's Route, drag-and-drop stop ordering, Rain-Day bulk push, and Weekly Schedule view.
 - [ ] **Milestone 4:** Job line items, historical price snapshots, Client Ledger payments/allocations, void-only corrections, Owner Dashboard.
 - [ ] **Milestone 5:** Photo evidence pipeline (EXIF extract/strip, thumbnails, SHA-256), Portfolio Gallery, IndexedDB offline outbox.
 - [ ] **Milestone 6:** Seeded nightly-reset Portfolio Demo data, Capacitor iOS/Android shell, Playwright E2E suite, `restic` 3-2-1 backup scripts.

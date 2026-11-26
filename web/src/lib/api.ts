@@ -152,6 +152,94 @@ export interface AddressSuggestion {
   postal_code: string;
 }
 
+export type RecurrenceKind = 'weekly' | 'biweekly' | 'every_n_days' | 'monthly';
+export type JobStatus = 'scheduled' | 'completed' | 'skipped' | 'cancelled' | 'rescheduled';
+
+export interface ActivePropertyOption {
+  id: string;
+  client_id: string;
+  label?: string | null;
+  address_line1: string;
+  city: string;
+  state: string;
+  default_rate_cents: number;
+  default_service_day?: number | null;
+  client_name: string;
+}
+
+export interface ScheduleListItem {
+  id: string;
+  organization_id: string;
+  property_id: string;
+  title: string;
+  recurrence_kind: RecurrenceKind;
+  interval_days?: number | null;
+  day_of_week?: number | null;
+  anchor_date: string;
+  price_override_cents?: number | null;
+  is_active: boolean;
+  paused_until?: string | null;
+  effective_until?: string | null;
+  property_label?: string | null;
+  address_line1: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  default_rate_cents: number;
+  property_status: PropertyStatus;
+  client_id: string;
+  client_name: string;
+}
+
+export interface RouteJobItem {
+  id: string;
+  organization_id: string;
+  client_id: string;
+  property_id: string;
+  schedule_id?: string | null;
+  original_anchor_date?: string | null;
+  scheduled_date: string;
+  route_order: number;
+  status: JobStatus;
+  is_waived: boolean;
+  subtotal_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  completion_notes?: string | null;
+  completed_at?: string | null;
+  client_name: string;
+  client_phone?: string | null;
+  client_preferred_contact: ContactMethod;
+  property_label?: string | null;
+  address_line1: string;
+  address_line2?: string | null;
+  city: string;
+  state: string;
+  postal_code: string;
+  lat?: number | null;
+  lng?: number | null;
+  gate_code?: string | null;
+  has_dog_warning: boolean;
+  hazard_notes?: string | null;
+  service_notes?: string | null;
+  schedule_title?: string | null;
+  recurrence_kind?: RecurrenceKind | null;
+}
+
+export interface UpsertScheduleInput {
+  property_id: string;
+  title: string;
+  recurrence_kind: RecurrenceKind;
+  interval_days?: number | null;
+  day_of_week?: number | null;
+  anchor_date: string;
+  price_override_cents?: number | null;
+  is_active?: boolean;
+  paused_until?: string;
+  effective_until?: string;
+}
+
 export const BILLING_NOTE_PRESETS = [
   'Pays cash on service day',
   'Leaves cash envelope at door',
@@ -305,7 +393,72 @@ export const api = {
     }
     return request<{ items: AddressSuggestion[] }>(`/api/v1/geocode/search?${params.toString()}`);
   },
+
+  // Schedules, Jobs & Today's Route
+  listActiveProperties: () =>
+    request<{ items: ActivePropertyOption[] }>('/api/v1/properties/active'),
+  listSchedules: () => request<{ items: ScheduleListItem[] }>('/api/v1/schedules'),
+  createSchedule: (body: UpsertScheduleInput) =>
+    request<ScheduleListItem>('/api/v1/schedules', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSchedule: (id: string, body: UpsertScheduleInput) =>
+    request<ScheduleListItem>(`/api/v1/schedules/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  listJobs: (from: string, to: string) =>
+    request<{ from: string; to: string; items: RouteJobItem[] }>(
+      `/api/v1/jobs?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
+  createAdHocJob: (body: {
+    property_id: string;
+    scheduled_date: string;
+    description: string;
+    price_cents: number;
+  }) =>
+    request<RouteJobItem>('/api/v1/jobs', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateJobStatus: (
+    id: string,
+    body: { status: JobStatus; completion_notes?: string; note?: string; is_waived?: boolean },
+  ) =>
+    request<RouteJobItem>(`/api/v1/jobs/${id}/status`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  rescheduleJob: (id: string, body: { new_date: string; note?: string }) =>
+    request<RouteJobItem>(`/api/v1/jobs/${id}/reschedule`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  reorderRoute: (date: string, job_ids: string[]) =>
+    request<{ ok: boolean }>('/api/v1/routes/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ date, job_ids }),
+    }),
+  rainPush: (body: { from_date: string; to_date: string; note?: string }) =>
+    request<{ moved_count: number; from_date: string; to_date: string }>('/api/v1/routes/rain-push', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
+
+export function toISODateLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function addDaysLocal(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return toISODateLocal(dt);
+}
 
 export function formatCents(cents: number): string {
   return new Intl.NumberFormat('en-US', {

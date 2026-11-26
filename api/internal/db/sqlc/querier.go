@@ -12,12 +12,17 @@ import (
 
 type Querier interface {
 	ConsumeRecoveryCode(ctx context.Context, arg ConsumeRecoveryCodeParams) (uuid.UUID, error)
+	CountActiveAllocationsForJob(ctx context.Context, arg CountActiveAllocationsForJobParams) (int64, error)
 	CountClientsByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountNonDemoOrganizations(ctx context.Context) (int64, error)
+	CountSchedulesByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
+	CreateAdHocJob(ctx context.Context, arg CreateAdHocJobParams) (Job, error)
 	CreateClient(ctx context.Context, arg CreateClientParams) (Client, error)
+	CreateJobLineItem(ctx context.Context, arg CreateJobLineItemParams) (JobLineItem, error)
 	CreateOrgMembership(ctx context.Context, arg CreateOrgMembershipParams) (OrgMembership, error)
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
 	CreateProperty(ctx context.Context, arg CreatePropertyParams) (Property, error)
+	CreateSchedule(ctx context.Context, arg CreateScheduleParams) (ServiceSchedule, error)
 	CreateServiceCatalogItem(ctx context.Context, arg CreateServiceCatalogItemParams) (ServiceCatalog, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
@@ -27,36 +32,57 @@ type Querier interface {
 	EnableUserTOTP(ctx context.Context, id uuid.UUID) error
 	GetActiveSessionByTokenHash(ctx context.Context, tokenHash []byte) (GetActiveSessionByTokenHashRow, error)
 	GetClientByID(ctx context.Context, arg GetClientByIDParams) (Client, error)
+	GetJobByID(ctx context.Context, arg GetJobByIDParams) (Job, error)
+	GetJobDetailByID(ctx context.Context, arg GetJobDetailByIDParams) (GetJobDetailByIDRow, error)
+	GetMaxRouteOrderForDate(ctx context.Context, arg GetMaxRouteOrderForDateParams) (int32, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
 	GetPrimaryMembershipByUser(ctx context.Context, userID uuid.UUID) (GetPrimaryMembershipByUserRow, error)
 	GetPropertyByID(ctx context.Context, arg GetPropertyByIDParams) (Property, error)
+	GetScheduleByID(ctx context.Context, arg GetScheduleByIDParams) (ServiceSchedule, error)
 	GetServiceCatalogItemByID(ctx context.Context, arg GetServiceCatalogItemByIDParams) (ServiceCatalog, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) (AuditLog, error)
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
+	ListActivePropertiesByOrg(ctx context.Context, organizationID uuid.UUID) ([]ListActivePropertiesByOrgRow, error)
+	ListActiveSchedulesForHorizon(ctx context.Context, organizationID uuid.UUID) ([]ListActiveSchedulesForHorizonRow, error)
 	// ============================================================
 	// CLIENTS
 	// ============================================================
 	ListClients(ctx context.Context, arg ListClientsParams) ([]ListClientsRow, error)
 	ListEntityAuditLogs(ctx context.Context, arg ListEntityAuditLogsParams) ([]AuditLog, error)
+	ListJobLineItems(ctx context.Context, arg ListJobLineItemsParams) ([]JobLineItem, error)
+	ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRangeParams) ([]ListJobsByDateRangeRow, error)
 	// ============================================================
 	// PROPERTIES (MULTI-PROPERTY PER CLIENT)
 	// ============================================================
 	ListPropertiesByClient(ctx context.Context, arg ListPropertiesByClientParams) ([]Property, error)
 	ListRecentAuditLogs(ctx context.Context, arg ListRecentAuditLogsParams) ([]AuditLog, error)
+	ListScheduledJobsForDate(ctx context.Context, arg ListScheduledJobsForDateParams) ([]Job, error)
+	// ============================================================
+	// SERVICE SCHEDULES (RECURRING RULES)
+	// ============================================================
+	ListSchedulesByOrg(ctx context.Context, organizationID uuid.UUID) ([]ListSchedulesByOrgRow, error)
 	// ============================================================
 	// SERVICE CATALOG (ADD-ON PRESETS)
 	// ============================================================
 	ListServiceCatalog(ctx context.Context, arg ListServiceCatalogParams) ([]ServiceCatalog, error)
+	// ============================================================
+	// JOBS & ROUTE OPERATIONS
+	// ============================================================
+	MaterializeJobFromSchedule(ctx context.Context, arg MaterializeJobFromScheduleParams) (Job, error)
+	RescheduleJob(ctx context.Context, arg RescheduleJobParams) (Job, error)
 	RevokeAllUserSessions(ctx context.Context, userID uuid.UUID) error
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SetClientArchived(ctx context.Context, arg SetClientArchivedParams) (Client, error)
 	SetPropertyStatus(ctx context.Context, arg SetPropertyStatusParams) (Property, error)
 	SetUserTOTPPendingSecret(ctx context.Context, arg SetUserTOTPPendingSecretParams) error
 	UpdateClient(ctx context.Context, arg UpdateClientParams) (Client, error)
+	UpdateJobRouteOrder(ctx context.Context, arg UpdateJobRouteOrderParams) error
+	UpdateJobStatus(ctx context.Context, arg UpdateJobStatusParams) (Job, error)
 	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)
+	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (ServiceSchedule, error)
 	UpdateServiceCatalogItem(ctx context.Context, arg UpdateServiceCatalogItemParams) (ServiceCatalog, error)
 }
 
