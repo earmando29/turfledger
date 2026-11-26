@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Ban,
+  Camera,
   CheckCircle2,
   DollarSign,
   MessageSquare,
@@ -10,6 +11,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
+import { MediaModal } from '../components/MediaModal';
 import {
   api,
   dollarsToCents,
@@ -37,6 +39,7 @@ export function LedgerView() {
     suggestedCents: number;
   } | null>(null);
   const [voidingPayment, setVoidingPayment] = useState<PaymentRecord | null>(null);
+  const [proofPayment, setProofPayment] = useState<PaymentRecord | null>(null);
 
   const dashQuery = useQuery({
     queryKey: ['ledger', 'dashboard'],
@@ -199,6 +202,14 @@ export function LedgerView() {
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
+                              onClick={() => setProofPayment(pay)}
+                              className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                              title={t('media.paymentProofTitle')}
+                            >
+                              <Camera className="h-3.5 w-3.5 text-[#14532d]" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => void sharePaymentReceipt(pay, data.client.full_name)}
                               className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 text-xs font-semibold text-[#14532d]"
                               title={t('route.shareReceiptBtn')}
@@ -274,6 +285,17 @@ export function LedgerView() {
               void qc.invalidateQueries({ queryKey: ['ledger'] });
               void qc.invalidateQueries({ queryKey: ['jobs'] });
             }}
+          />
+        )}
+
+        {proofPayment && (
+          <MediaModal
+            title={t('media.paymentProofTitle')}
+            subtitle={`${data?.client.full_name || ''} · ${formatCents(proofPayment.amount_cents)} (${proofPayment.method.toUpperCase()})`}
+            paymentId={proofPayment.id}
+            defaultCategory="payment_proof"
+            lockPaymentProof
+            onClose={() => setProofPayment(null)}
           />
         )}
       </div>
@@ -449,6 +471,15 @@ export function LedgerView() {
                     >
                       {formatCents(pay.amount_cents)}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setProofPayment(pay)}
+                      className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                      title={t('media.paymentProofTitle')}
+                    >
+                      <Camera className="h-3.5 w-3.5 text-[#14532d]" />
+                      {t('media.proofBtn')}
+                    </button>
                     {!isVoided && (
                       <button
                         type="button"
@@ -489,6 +520,17 @@ export function LedgerView() {
             void qc.invalidateQueries({ queryKey: ['ledger'] });
             void qc.invalidateQueries({ queryKey: ['jobs'] });
           }}
+        />
+      )}
+
+      {proofPayment && (
+        <MediaModal
+          title={t('media.paymentProofTitle')}
+          subtitle={`${proofPayment.client_name || ''} · ${formatCents(proofPayment.amount_cents)} (${proofPayment.method.toUpperCase()})`}
+          paymentId={proofPayment.id}
+          defaultCategory="payment_proof"
+          lockPaymentProof
+          onClose={() => setProofPayment(null)}
         />
       )}
     </div>

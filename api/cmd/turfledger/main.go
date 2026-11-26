@@ -67,6 +67,18 @@ func main() {
 			logger.Error("failed to initialize local storage", slog.Any("err", err))
 			os.Exit(1)
 		}
+	case "s3":
+		objStore, err = storage.NewS3Store(storage.S3Config{
+			Endpoint:        cfg.S3Endpoint,
+			Region:          cfg.S3Region,
+			Bucket:          cfg.S3Bucket,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretAccessKey,
+		})
+		if err != nil {
+			logger.Error("failed to initialize S3 storage", slog.Any("err", err))
+			os.Exit(1)
+		}
 	default:
 		logger.Error("unsupported STORAGE_DRIVER", slog.String("driver", cfg.StorageDriver))
 		os.Exit(1)

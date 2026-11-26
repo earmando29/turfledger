@@ -2,9 +2,11 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CalendarDays,
+  Camera,
   ClipboardList,
   Download,
   LogOut,
+  RefreshCw,
   Shield,
   Sprout,
   Upload,
@@ -16,16 +18,24 @@ import {
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { LanguageToggle, useI18n } from '../lib/i18n';
+import { QUEUED_OFFLINE_EVENT, useOutboxStatus } from '../lib/outbox';
 import { ClientsView } from './ClientsView';
 import { LedgerView } from './LedgerView';
+import { PortfolioView } from './PortfolioView';
 import { ScheduleView, TodayRouteView } from './RouteView';
 
-type Tab = 'today' | 'schedule' | 'clients' | 'ledger';
+type Tab = 'today' | 'schedule' | 'clients' | 'ledger' | 'gallery';
 
 function parseRouteFromLocation(): { tab: Tab; security: boolean } {
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
   if (path === 'security') return { tab: 'today', security: true };
-  if (path === 'schedule' || path === 'clients' || path === 'ledger' || path === 'today') {
+  if (
+    path === 'schedule' ||
+    path === 'clients' ||
+    path === 'ledger' ||
+    path === 'today' ||
+    path === 'gallery'
+  ) {
     return { tab: path, security: false };
   }
   return { tab: 'today', security: false };
@@ -38,8 +48,21 @@ export function AppShell() {
   const initialRoute = parseRouteFromLocation();
   const [tab, setTab] = useState<Tab>(initialRoute.tab);
   const [showSecurity, setShowSecurity] = useState(initialRoute.security);
-  const [isOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [offlineToast, setOfflineToast] = useState(false);
+  const { isOnline, pendingCount, syncing, syncNow } = useOutboxStatus(() => {
+    void qc.invalidateQueries({ queryKey: ['jobs'] });
+    void qc.invalidateQueries({ queryKey: ['ledger'] });
+  });
+
+  useEffect(() => {
+    const onQueued = () => {
+      setOfflineToast(true);
+      window.setTimeout(() => setOfflineToast(false), 4500);
+    };
+    window.addEventListener(QUEUED_OFFLINE_EVENT, onQueued);
+    return () => window.removeEventListener(QUEUED_OFFLINE_EVENT, onQueued);
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
@@ -162,6 +185,7 @@ export function AppShell() {
     { id: 'schedule', label: t('nav.schedule'), icon: CalendarDays },
     { id: 'clients', label: t('nav.clients'), icon: Users },
     { id: 'ledger', label: t('nav.ledger'), icon: Wallet },
+    { id: 'gallery', label: t('nav.gallery'), icon: Camera },
   ];
 
   const dateLocale = locale === 'es' ? 'es-US' : 'en-US';
@@ -187,14 +211,28 @@ export function AppShell() {
             <div className="text-xs text-slate-500 flex items-center gap-1.5">
               <span className="truncate">{session.user.full_name}</span>
               <span>·</span>
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium shrink-0">
-                {isOnline ? (
-                  <Wifi className="h-3 w-3" />
-                ) : (
-                  <WifiOff className="h-3 w-3 text-amber-600" />
-                )}
-                {isOnline ? t('shell.synced') : t('shell.offline')}
-              </span>
+              {pendingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  disabled={!isOnline || syncing}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[11px] font-bold text-amber-950 shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                  {syncing
+                    ? t('shell.syncing')
+                    : `${t('shell.pendingSync')} (${pendingCount})`}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium shrink-0">
+                  {isOnline ? (
+                    <Wifi className="h-3 w-3" />
+                  ) : (
+                    <WifiOff className="h-3 w-3 text-amber-600" />
+                  )}
+                  {isOnline ? t('shell.synced') : t('shell.offline')}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -224,6 +262,12 @@ export function AppShell() {
 
       {/* Main Content */}
       <main className="flex-1 mx-auto w-full max-w-3xl px-4 py-5 pb-24 space-y-4">
+        {offlineToast && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs font-semibold text-amber-950 flex items-center gap-2 shadow-xs">
+            <WifiOff className="h-4 w-4 text-amber-700 shrink-0" />
+            <span>{t('shell.savedOfflineNotice')}</span>
+          </div>
+        )}
         {showSecurity ? (
           <section className="space-y-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
@@ -429,6 +473,8 @@ export function AppShell() {
           <ScheduleView />
         ) : tab === 'clients' ? (
           <ClientsView />
+        ) : tab === 'gallery' ? (
+          <PortfolioView />
         ) : (
           <LedgerView />
         )}
@@ -436,7 +482,7 @@ export function AppShell() {
 
       {/* Bottom Thumb Navigation */}
       <nav className="fixed bottom-0 inset-x-0 z-20 bg-white border-t border-slate-200 pb-safe">
-        <div className="mx-auto max-w-3xl grid grid-cols-4 h-16">
+        <div className="mx-auto max-w-3xl grid grid-cols-5 h-16">
           {navItems.map(({ id, label, icon: Icon }) => {
             const active = !showSecurity && tab === id;
             return (

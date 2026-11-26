@@ -24,6 +24,10 @@ type Querier interface {
 	// ============================================================
 	CreateImportResolutionItem(ctx context.Context, arg CreateImportResolutionItemParams) (ImportResolutionItem, error)
 	CreateJobLineItem(ctx context.Context, arg CreateJobLineItemParams) (JobLineItem, error)
+	// ============================================================
+	// MEDIA EVIDENCE & PORTFOLIO GALLERY
+	// ============================================================
+	CreateMediaAttachment(ctx context.Context, arg CreateMediaAttachmentParams) (MediaAttachment, error)
 	CreateOrgMembership(ctx context.Context, arg CreateOrgMembershipParams) (OrgMembership, error)
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
 	// ============================================================
@@ -62,11 +66,16 @@ type Querier interface {
 	ExportOrgSchedules(ctx context.Context, organizationID uuid.UUID) ([]ServiceSchedule, error)
 	GetActiveSessionByTokenHash(ctx context.Context, tokenHash []byte) (GetActiveSessionByTokenHashRow, error)
 	GetClientByID(ctx context.Context, arg GetClientByIDParams) (Client, error)
+	// ============================================================
+	// OFFLINE OUTBOX IDEMPOTENCY KEYS
+	// ============================================================
+	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetImportResolutionByID(ctx context.Context, arg GetImportResolutionByIDParams) (ImportResolutionItem, error)
 	GetJobBillingByID(ctx context.Context, arg GetJobBillingByIDParams) (GetJobBillingByIDRow, error)
 	GetJobByID(ctx context.Context, arg GetJobByIDParams) (Job, error)
 	GetJobDetailByID(ctx context.Context, arg GetJobDetailByIDParams) (GetJobDetailByIDRow, error)
 	GetMaxRouteOrderForDate(ctx context.Context, arg GetMaxRouteOrderForDateParams) (int32, error)
+	GetMediaAttachmentByID(ctx context.Context, arg GetMediaAttachmentByIDParams) (MediaAttachment, error)
 	GetOrgDashboardMetrics(ctx context.Context, arg GetOrgDashboardMetricsParams) (GetOrgDashboardMetricsRow, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
@@ -94,7 +103,10 @@ type Querier interface {
 	ListEntityAuditLogs(ctx context.Context, arg ListEntityAuditLogsParams) ([]AuditLog, error)
 	ListJobLineItems(ctx context.Context, arg ListJobLineItemsParams) ([]JobLineItem, error)
 	ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRangeParams) ([]ListJobsByDateRangeRow, error)
+	ListMediaByJob(ctx context.Context, arg ListMediaByJobParams) ([]MediaAttachment, error)
+	ListMediaByPayment(ctx context.Context, arg ListMediaByPaymentParams) ([]MediaAttachment, error)
 	ListPendingImportResolutions(ctx context.Context, organizationID uuid.UUID) ([]ImportResolutionItem, error)
+	ListPortfolioMedia(ctx context.Context, organizationID uuid.UUID) ([]ListPortfolioMediaRow, error)
 	// ============================================================
 	// PROPERTIES (MULTI-PROPERTY PER CLIENT)
 	// ============================================================
@@ -120,13 +132,16 @@ type Querier interface {
 	RescheduleJob(ctx context.Context, arg RescheduleJobParams) (Job, error)
 	RevokeAllUserSessions(ctx context.Context, userID uuid.UUID) error
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	SaveIdempotencyKey(ctx context.Context, arg SaveIdempotencyKeyParams) error
 	SetClientArchived(ctx context.Context, arg SetClientArchivedParams) (Client, error)
 	SetPropertyStatus(ctx context.Context, arg SetPropertyStatusParams) (Property, error)
 	SetUserTOTPPendingSecret(ctx context.Context, arg SetUserTOTPPendingSecretParams) error
+	SoftDeleteMediaAttachment(ctx context.Context, arg SoftDeleteMediaAttachmentParams) (MediaAttachment, error)
 	UpdateClient(ctx context.Context, arg UpdateClientParams) (Client, error)
 	UpdateJobRouteOrder(ctx context.Context, arg UpdateJobRouteOrderParams) error
 	UpdateJobStatus(ctx context.Context, arg UpdateJobStatusParams) (Job, error)
 	UpdateJobTotals(ctx context.Context, arg UpdateJobTotalsParams) (Job, error)
+	UpdateMediaAttachment(ctx context.Context, arg UpdateMediaAttachmentParams) (MediaAttachment, error)
 	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)
 	UpdatePropertyCoords(ctx context.Context, arg UpdatePropertyCoordsParams) error
 	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (ServiceSchedule, error)

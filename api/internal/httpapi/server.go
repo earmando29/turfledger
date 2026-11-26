@@ -87,6 +87,7 @@ func (s *Server) routes() {
 			// Owner/Admin CRM, Properties, Service Catalog & Audit
 			priv.Group(func(owner chi.Router) {
 				owner.Use(RequireRoles(sqlc.OrgRoleOwner, sqlc.OrgRoleAdmin))
+				owner.Use(s.IdempotencyMiddleware)
 
 				owner.Get("/audit-logs", s.handleListRecentAuditLogs)
 
@@ -142,6 +143,15 @@ func (s *Server) routes() {
 				owner.Post("/catalog", s.handleCreateCatalogItem)
 				owner.Patch("/catalog/{id}", s.handleUpdateCatalogItem)
 				owner.Delete("/catalog/{id}", s.handleDeactivateCatalogItem)
+
+				// Media Proof Uploads & Portfolio Gallery
+				owner.Post("/media", s.handleUploadMedia)
+				owner.Get("/media/{id}/file", s.handleStreamMediaFile)
+				owner.Patch("/media/{id}", s.handleUpdateMedia)
+				owner.Delete("/media/{id}", s.handleDeleteMedia)
+				owner.Get("/jobs/{id}/media", s.handleListJobMedia)
+				owner.Get("/payments/{id}/media", s.handleListPaymentMedia)
+				owner.Get("/portfolio", s.handleListPortfolio)
 
 				// Address autocomplete (ArcGIS US Suggest) & GPS coordinate backfill (US Census + OSM fallback)
 				owner.Get("/geocode/search", s.handleGeocodeSearch)

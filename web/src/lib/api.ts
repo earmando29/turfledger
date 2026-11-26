@@ -1,3 +1,5 @@
+import { executeOrQueueMutation } from './outbox';
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -234,6 +236,32 @@ export interface RouteJobItem {
   payment_state: PaymentState;
   line_item_count: number;
   primary_description: string;
+  photo_count?: number;
+}
+
+export type MediaCategory = 'before' | 'after' | 'issue_damage' | 'payment_proof';
+
+export interface MediaAttachmentItem {
+  id: string;
+  job_id: string | null;
+  payment_id: string | null;
+  property_id: string | null;
+  category: MediaCategory;
+  is_portfolio_featured: boolean;
+  mime_type: string;
+  size_bytes: number;
+  sha256_hex: string;
+  captured_at: string | null;
+  gps_lat: number | null;
+  gps_lng: number | null;
+  caption: string | null;
+  created_at: string;
+  thumb_url: string;
+  full_url: string;
+  property_label?: string | null;
+  property_city?: string | null;
+  property_state?: string | null;
+  job_date?: string | null;
 }
 
 export interface JobLineItem {
@@ -609,19 +637,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateJobStatus: (
+  updateJobStatus: async (
     id: string,
     body: { status: JobStatus; completion_notes?: string; note?: string; is_waived?: boolean },
-  ) =>
-    request<RouteJobItem>(`/api/v1/jobs/${id}/status`, {
+  ) => {
+    const res = await executeOrQueueMutation<RouteJobItem>({
       method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  rescheduleJob: (id: string, body: { new_date: string; note?: string }) =>
-    request<RouteJobItem>(`/api/v1/jobs/${id}/reschedule`, {
+      path: `/api/v1/jobs/${id}/status`,
+      body,
+      label: `Job status -> ${body.status}`,
+    });
+    return res.data;
+  },
+  rescheduleJob: async (id: string, body: { new_date: string; note?: string }) => {
+    const res = await executeOrQueueMutation<RouteJobItem>({
       method: 'POST',
-      body: JSON.stringify(body),
-    }),
+      path: `/api/v1/jobs/${id}/reschedule`,
+      body,
+      label: `Move job -> ${body.new_date}`,
+    });
+    return res.data;
+  },
   reorderRoute: (date: string, job_ids: string[]) =>
     request<{ ok: boolean }>('/api/v1/routes/reorder', {
       method: 'POST',
@@ -665,7 +701,7 @@ export const api = {
   ledgerDashboard: () => request<LedgerDashboardResponse>('/api/v1/ledger/dashboard'),
   getClientLedger: (clientId: string) =>
     request<ClientLedgerResponse>(`/api/v1/clients/${clientId}/ledger`),
-  recordPayment: (body: {
+  recordPayment: async (body: {
     client_id?: string;
     job_id?: string;
     mark_completed?: boolean;
@@ -676,11 +712,15 @@ export const api = {
     notes?: string;
     auto_allocate_fifo?: boolean;
     allocations?: Array<{ job_id: string; amount_cents: number }>;
-  }) =>
-    request<{ payment: PaymentRecord; unallocated_credit: number }>('/api/v1/payments', {
+  }) => {
+    const res = await executeOrQueueMutation<{ payment: PaymentRecord; unallocated_credit: number }>({
       method: 'POST',
-      body: JSON.stringify(body),
-    }),
+      path: '/api/v1/payments',
+      body,
+      label: `Payment ${formatCents(body.amount_cents)} (${body.method})`,
+    });
+    return res.data;
+  },
   voidPayment: (paymentId: string, reason: string) =>
     request<PaymentRecord>(`/api/v1/payments/${paymentId}/void`, {
       method: 'POST',
@@ -738,6 +778,54 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(bundle),
     }),
+
+  // Optional Photo Proof & Portfolio Gallery
+  uploadMedia: async (opts: {
+    file: File;
+    job_id?: string;
+    payment_id?: string;
+    category: MediaCategory;
+    caption?: string;
+    is_portfolio_featured?: boolean;
+  }): Promise<MediaAttachmentItem> => {
+    const fd = new FormData();
+    fd.append('file', opts.file);
+    fd.append('category', opts.category);
+    if (opts.job_id) fd.append('job_id', opts.job_id);
+    if (opts.payment_id) fd.append('payment_id', opts.payment_id);
+    if (opts.caption) fd.append('caption', opts.caption);
+    if (opts.is_portfolio_featured) fd.append('is_portfolio_featured', 'true');
+
+    let res: Response;
+    try {
+      res = await fetch('/api/v1/media', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'TurfLedger' },
+        credentials: 'include',
+        body: fd,
+      });
+    } catch {
+      throw new ApiError(serverUnavailableMessage(), 0, 'server_unreachable');
+    }
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!res.ok) {
+      throw new ApiError(data?.error || `Upload failed (${res.status})`, res.status, data?.code);
+    }
+    return data as MediaAttachmentItem;
+  },
+  listJobMedia: (jobId: string) =>
+    request<{ items: MediaAttachmentItem[] }>(`/api/v1/jobs/${jobId}/media`),
+  listPaymentMedia: (paymentId: string) =>
+    request<{ items: MediaAttachmentItem[] }>(`/api/v1/payments/${paymentId}/media`),
+  listPortfolio: () => request<{ items: MediaAttachmentItem[] }>('/api/v1/portfolio'),
+  updateMedia: (id: string, body: { is_portfolio_featured?: boolean; caption?: string }) =>
+    request<MediaAttachmentItem>(`/api/v1/media/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteMedia: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/media/${id}`, { method: 'DELETE' }),
 };
 
 export function toISODateLocal(d: Date): string {

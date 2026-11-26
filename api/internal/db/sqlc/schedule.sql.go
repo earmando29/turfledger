@@ -644,7 +644,8 @@ SELECT
     vb.balance_due_cents::BIGINT AS balance_due_cents,
     vb.payment_state::TEXT AS payment_state,
     COALESCE((SELECT COUNT(*) FROM job_line_items li WHERE li.job_id = j.id), 0)::INTEGER AS line_item_count,
-    COALESCE((SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1), '')::TEXT AS primary_description
+    COALESCE((SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1), '')::TEXT AS primary_description,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.job_id = j.id AND ma.deleted_at IS NULL), 0)::INTEGER AS photo_count
 FROM jobs j
 JOIN clients c ON c.id = j.client_id AND c.organization_id = j.organization_id
 JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
@@ -706,6 +707,7 @@ type ListJobsByDateRangeRow struct {
 	PaymentState           string          `json:"payment_state"`
 	LineItemCount          int32           `json:"line_item_count"`
 	PrimaryDescription     string          `json:"primary_description"`
+	PhotoCount             int32           `json:"photo_count"`
 }
 
 func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRangeParams) ([]ListJobsByDateRangeRow, error) {
@@ -761,6 +763,7 @@ func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRan
 			&i.PaymentState,
 			&i.LineItemCount,
 			&i.PrimaryDescription,
+			&i.PhotoCount,
 		); err != nil {
 			return nil, err
 		}

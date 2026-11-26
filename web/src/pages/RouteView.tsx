@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarClock,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -46,6 +47,7 @@ import {
   type RouteJobItem,
   type ScheduleListItem,
 } from '../lib/api';
+import { MediaModal } from '../components/MediaModal';
 import { useI18n } from '../lib/i18n';
 import { openMapsNavigation, openPhoneCall, openSMS, shareTextSummary } from '../lib/platform';
 
@@ -414,6 +416,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
   const [quickPayJob, setQuickPayJob] = useState<RouteJobItem | null>(null);
   const [quickPayHouse, setQuickPayHouse] = useState<HouseStopGroup | null>(null);
   const [addOnsJob, setAddOnsJob] = useState<RouteJobItem | null>(null);
+  const [photosJob, setPhotosJob] = useState<RouteJobItem | null>(null);
   const [draggedPropId, setDraggedPropId] = useState<string | null>(null);
   const [copiedGateId, setCopiedGateId] = useState<string | null>(null);
   const [receiptToastId, setReceiptToastId] = useState<string | null>(null);
@@ -991,6 +994,23 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                     <>
                       <button
                         type="button"
+                        onClick={() => setPhotosJob(onlyJob)}
+                        className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 ${
+                          (onlyJob.photo_count ?? 0) > 0
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        <Camera className="h-3.5 w-3.5 text-[#14532d]" />
+                        {t('media.photosBtn')}
+                        {(onlyJob.photo_count ?? 0) > 0 && (
+                          <span className="rounded-full bg-[#14532d] text-white px-1.5 text-[10px] font-bold">
+                            {onlyJob.photo_count}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setAddOnsJob(onlyJob)}
                         className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1"
                       >
@@ -1143,6 +1163,24 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                                 {t('route.rescheduleBtn')}
                               </button>
                             )}
+
+                            <button
+                              type="button"
+                              onClick={() => setPhotosJob(task)}
+                              className={`h-8 px-2 rounded-lg border text-xs font-semibold flex items-center gap-1 ${
+                                (task.photo_count ?? 0) > 0
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              <Camera className="h-3 w-3 text-[#14532d]" />
+                              {t('media.photosBtn')}
+                              {(task.photo_count ?? 0) > 0 && (
+                                <span className="rounded-full bg-[#14532d] text-white px-1 text-[10px] font-bold">
+                                  {task.photo_count}
+                                </span>
+                              )}
+                            </button>
 
                             <button
                               type="button"
@@ -1369,6 +1407,19 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
           onClose={() => setReschedulingJob(null)}
           onMoved={() => {
             setReschedulingJob(null);
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+          }}
+        />
+      )}
+
+      {photosJob && (
+        <MediaModal
+          title={t('media.jobPhotosTitle')}
+          subtitle={`${photosJob.client_name} · ${photosJob.address_line1}`}
+          jobId={photosJob.id}
+          defaultCategory="after"
+          onClose={() => setPhotosJob(null)}
+          onChanged={() => {
             void qc.invalidateQueries({ queryKey: ['jobs'] });
           }}
         />

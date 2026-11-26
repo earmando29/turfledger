@@ -18,6 +18,11 @@ type Config struct {
 	EncKey           []byte
 	StorageDriver    string
 	StorageLocalDir  string
+	S3Endpoint       string
+	S3Region         string
+	S3Bucket         string
+	S3AccessKeyID    string
+	S3SecretAccessKey string
 	DemoModeEnabled  bool
 	DemoResetCron    string
 	SessionTTL       time.Duration
@@ -30,9 +35,14 @@ func Load() (Config, error) {
 		Env:             envOrDefault("APP_ENV", "development"),
 		Port:            envOrDefault("APP_PORT", "8080"),
 		PublicURL:       strings.TrimRight(envOrDefault("APP_PUBLIC_URL", "http://localhost:5173"), "/"),
-		StorageDriver:   envOrDefault("STORAGE_DRIVER", "local"),
-		StorageLocalDir: envOrDefault("STORAGE_LOCAL_DIR", "./data/media"),
-		DemoModeEnabled: strings.EqualFold(envOrDefault("DEMO_MODE_ENABLED", "true"), "true"),
+		StorageDriver:     envOrDefault("STORAGE_DRIVER", "local"),
+		StorageLocalDir:   envOrDefault("STORAGE_LOCAL_DIR", "./data/media"),
+		S3Endpoint:        envOrDefault("S3_ENDPOINT", ""),
+		S3Region:          envOrDefault("S3_REGION", "auto"),
+		S3Bucket:          envOrDefault("S3_BUCKET", ""),
+		S3AccessKeyID:     envOrDefault("S3_ACCESS_KEY_ID", ""),
+		S3SecretAccessKey: envOrDefault("S3_SECRET_ACCESS_KEY", ""),
+		DemoModeEnabled:   strings.EqualFold(envOrDefault("DEMO_MODE_ENABLED", "true"), "true"),
 		DemoResetCron:   envOrDefault("DEMO_RESET_CRON", "0 3 * * *"),
 		SessionTTL:      30 * 24 * time.Hour,
 		TrustedProxies:  strings.EqualFold(envOrDefault("TRUST_PROXY_HEADERS", "true"), "true"),
