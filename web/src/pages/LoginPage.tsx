@@ -2,9 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { ShieldCheck, Sprout, Sparkles, Lock, ArrowRight } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { LanguageToggle, useI18n } from '../lib/i18n';
 
 export function LoginPage() {
   const { status, setSession } = useAuth();
+  const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'bootstrap'>(
     status?.needs_bootstrap ? 'bootstrap' : 'login',
   );
@@ -46,11 +48,11 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'totp_required') {
         setNeedsTotp(true);
-        setError('Enter your 6-digit authenticator code (or a recovery code) to continue.');
+        setError(t('auth.totpRequiredMsg'));
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError('Something went wrong. Please try again.');
+        setError(t('common.errorGeneric'));
       }
     } finally {
       setSubmitting(false);
@@ -64,7 +66,7 @@ export function LoginPage() {
       const session = await api.demoLogin();
       setSession(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to launch demo');
+      setError(err instanceof Error ? err.message : t('common.errorGeneric'));
     } finally {
       setSubmitting(false);
     }
@@ -73,20 +75,27 @@ export function LoginPage() {
   return (
     <div className="min-h-dvh flex flex-col justify-center px-4 py-10 bg-[#f3f5f4]">
       <div className="mx-auto w-full max-w-md">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="h-12 w-12 rounded-2xl bg-[#14532d] text-emerald-200 flex items-center justify-center shadow-sm">
-            <Sprout className="h-7 w-7" />
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-12 w-12 rounded-2xl bg-[#14532d] text-emerald-200 flex items-center justify-center shadow-sm shrink-0">
+              <Sprout className="h-7 w-7" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold tracking-tight text-[#0f1f17]">TurfLedger</h1>
+              <p className="text-xs sm:text-sm text-slate-600">{t('app.tagline')}</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#0f1f17]">TurfLedger</h1>
-            <p className="text-sm text-slate-600">Lawn care routes, client ledger &amp; proof of work</p>
-          </div>
+          <LanguageToggle />
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-lg font-semibold text-[#0f1f17]">
-              {isBootstrap ? 'Set up owner workspace' : needsTotp ? 'Two-factor verification' : 'Owner Sign In'}
+              {isBootstrap
+                ? t('auth.setupTitle')
+                : needsTotp
+                  ? t('auth.totpTitle')
+                  : t('auth.signInTitle')}
             </h2>
             {status?.needs_bootstrap && (
               <button
@@ -94,7 +103,7 @@ export function LoginPage() {
                 onClick={() => setMode(mode === 'bootstrap' ? 'login' : 'bootstrap')}
                 className="text-xs font-medium text-[#15803d] hover:underline"
               >
-                {isBootstrap ? 'Have an account?' : 'First-time setup'}
+                {isBootstrap ? t('auth.haveAccount') : t('auth.firstTimeSetup')}
               </button>
             )}
           </div>
@@ -109,7 +118,9 @@ export function LoginPage() {
             {isBootstrap && (
               <>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Business Name</label>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    {t('auth.businessName')}
+                  </label>
                   <input
                     required
                     value={businessName}
@@ -119,7 +130,9 @@ export function LoginPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Owner Full Name</label>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    {t('auth.ownerFullName')}
+                  </label>
                   <input
                     required
                     value={fullName}
@@ -134,7 +147,9 @@ export function LoginPage() {
             {!needsTotp && (
               <>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    {t('auth.email')}
+                  </label>
                   <input
                     type="email"
                     required
@@ -146,7 +161,9 @@ export function LoginPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    {t('auth.password')}
+                  </label>
                   <input
                     type="password"
                     required
@@ -154,7 +171,7 @@ export function LoginPage() {
                     autoComplete={isBootstrap ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimum 8 characters"
+                    placeholder={t('auth.passwordHint')}
                     className="w-full h-12 rounded-xl border border-slate-300 px-3.5 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
@@ -164,7 +181,7 @@ export function LoginPage() {
             {needsTotp && (
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Authenticator or Recovery Code
+                  {t('auth.totpInputLabel')}
                 </label>
                 <input
                   required
@@ -184,7 +201,7 @@ export function LoginPage() {
                   }}
                   className="mt-2 text-xs text-slate-600 hover:underline"
                 >
-                  ← Back to email &amp; password
+                  {t('auth.backToLogin')}
                 </button>
               </div>
             )}
@@ -196,12 +213,12 @@ export function LoginPage() {
             >
               <Lock className="h-4 w-4" />
               {submitting
-                ? 'Please wait…'
+                ? t('common.pleaseWait')
                 : isBootstrap
-                  ? 'Create Owner Account'
+                  ? t('auth.createOwnerBtn')
                   : needsTotp
-                    ? 'Verify & Sign In'
-                    : 'Sign In'}
+                    ? t('auth.verifySignInBtn')
+                    : t('auth.signInBtn')}
             </button>
           </form>
 
@@ -214,19 +231,17 @@ export function LoginPage() {
                 className="w-full h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
               >
                 <Sparkles className="h-4 w-4" />
-                Explore Live Portfolio Demo
+                {t('auth.demoBtn')}
                 <ArrowRight className="h-4 w-4" />
               </button>
-              <p className="mt-2 text-center text-xs text-slate-500">
-                1-click isolated sandbox · resets automatically every night
-              </p>
+              <p className="mt-2 text-center text-xs text-slate-500">{t('auth.demoSubtext')}</p>
             </div>
           )}
         </div>
 
-        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-500">
-          <ShieldCheck className="h-4 w-4 text-emerald-700" />
-          <span>Self-hosted · Argon2id + Optional TOTP 2FA · Immutable Audit Trail</span>
+        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-500 text-center">
+          <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+          <span>{t('auth.footerBadge')}</span>
         </div>
       </div>
     </div>

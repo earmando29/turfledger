@@ -14,12 +14,14 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { LanguageToggle, useI18n } from '../lib/i18n';
 import { ClientsView } from './ClientsView';
 
 type Tab = 'today' | 'schedule' | 'clients' | 'ledger';
 
 export function AppShell() {
   const { session, logout, refresh } = useAuth();
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>('clients');
   const [showSecurity, setShowSecurity] = useState(false);
   const [isOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -44,7 +46,7 @@ export function AppShell() {
       const data = await api.totpSetup();
       setSetupData(data);
     } catch (err) {
-      setSecMsg(err instanceof Error ? err.message : 'Failed to initialize 2FA');
+      setSecMsg(err instanceof Error ? err.message : t('common.errorGeneric'));
     }
   }
 
@@ -57,7 +59,7 @@ export function AppShell() {
       setTotpCode('');
       await refresh();
     } catch (err) {
-      setSecMsg(err instanceof Error ? err.message : 'Invalid code');
+      setSecMsg(err instanceof Error ? err.message : t('common.errorGeneric'));
     }
   }
 
@@ -66,63 +68,72 @@ export function AppShell() {
     try {
       await api.totpDisable(totpCode);
       setTotpCode('');
-      setSecMsg('Two-factor authentication disabled.');
+      setSecMsg(t('sec.disabledMsg'));
       await refresh();
     } catch (err) {
-      setSecMsg(err instanceof Error ? err.message : 'Invalid code');
+      setSecMsg(err instanceof Error ? err.message : t('common.errorGeneric'));
     }
   }
 
   const navItems: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
-    { id: 'today', label: 'Today', icon: ClipboardList },
-    { id: 'schedule', label: 'Schedule', icon: CalendarDays },
-    { id: 'clients', label: 'Clients', icon: Users },
-    { id: 'ledger', label: 'Ledger', icon: Wallet },
+    { id: 'today', label: t('nav.today'), icon: ClipboardList },
+    { id: 'schedule', label: t('nav.schedule'), icon: CalendarDays },
+    { id: 'clients', label: t('nav.clients'), icon: Users },
+    { id: 'ledger', label: t('nav.ledger'), icon: Wallet },
   ];
+
+  const dateLocale = locale === 'es' ? 'es-US' : 'en-US';
 
   return (
     <div className="min-h-dvh flex flex-col bg-[#f3f5f4] text-[#0f1f17]">
       {session.organization.is_demo && (
         <div className="bg-amber-100 border-b border-amber-300 px-4 py-2 text-center text-xs font-medium text-amber-950">
-          Portfolio Demo Sandbox — isolated tenant · resets automatically daily at 03:00 UTC
+          {t('shell.demoBanner')}
         </div>
       )}
 
       {/* Top Header */}
-      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 h-16 flex items-center justify-between">
+      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="h-9 w-9 rounded-xl bg-[#14532d] text-emerald-200 flex items-center justify-center shrink-0">
             <Sprout className="h-5 w-5" />
           </div>
           <div className="truncate">
-            <div className="font-bold text-base leading-tight truncate">{session.organization.name}</div>
+            <div className="font-bold text-sm sm:text-base leading-tight truncate">
+              {session.organization.name}
+            </div>
             <div className="text-xs text-slate-500 flex items-center gap-1.5">
-              <span>{session.user.full_name}</span>
+              <span className="truncate">{session.user.full_name}</span>
               <span>·</span>
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3 text-amber-600" />}
-                {isOnline ? 'Synced' : 'Offline'}
+              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium shrink-0">
+                {isOnline ? (
+                  <Wifi className="h-3 w-3" />
+                ) : (
+                  <WifiOff className="h-3 w-3 text-amber-600" />
+                )}
+                {isOnline ? t('shell.synced') : t('shell.offline')}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <LanguageToggle />
           <button
             type="button"
             onClick={() => setShowSecurity((v) => !v)}
-            className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-medium flex items-center gap-1.5"
-            title="Security & Audit"
+            className="h-10 px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-medium flex items-center gap-1.5"
+            title={t('shell.security')}
           >
             <Shield className="h-4 w-4 text-emerald-800" />
-            <span className="hidden sm:inline">Security</span>
+            <span className="hidden sm:inline">{t('shell.security')}</span>
           </button>
           <button
             type="button"
             onClick={() => void logout()}
-            className="h-11 w-11 rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 hover:text-red-700 flex items-center justify-center"
-            title="Sign out"
-            aria-label="Sign out"
+            className="h-10 w-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 hover:text-red-700 flex items-center justify-center"
+            title={t('shell.signOut')}
+            aria-label={t('shell.signOut')}
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -136,9 +147,10 @@ export function AppShell() {
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-lg font-bold">Account Security &amp; 2FA</h2>
+                  <h2 className="text-lg font-bold">{t('sec.title')}</h2>
                   <p className="text-sm text-slate-600">
-                    {session.user.email} · Role: <span className="font-semibold uppercase">{session.role}</span>
+                    {session.user.email} · {t('sec.role')}:{' '}
+                    <span className="font-semibold uppercase">{session.role}</span>
                   </p>
                 </div>
                 <button
@@ -146,7 +158,7 @@ export function AppShell() {
                   onClick={() => setShowSecurity(false)}
                   className="text-sm font-medium text-[#15803d] hover:underline"
                 >
-                  Done
+                  {t('common.done')}
                 </button>
               </div>
 
@@ -159,13 +171,13 @@ export function AppShell() {
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="font-semibold text-sm">Authenticator App (TOTP 2FA)</div>
+                    <div className="font-semibold text-sm">{t('sec.totpHeading')}</div>
                     <div className="text-xs text-slate-600">
-                      Status:{' '}
+                      {t('sec.status')}:{' '}
                       {session.user.totp_enabled ? (
-                        <span className="text-emerald-700 font-semibold">Enabled</span>
+                        <span className="text-emerald-700 font-semibold">{t('sec.enabled')}</span>
                       ) : (
-                        <span className="text-slate-700 font-medium">Not enabled</span>
+                        <span className="text-slate-700 font-medium">{t('sec.notEnabled')}</span>
                       )}
                     </div>
                   </div>
@@ -176,16 +188,14 @@ export function AppShell() {
                       onClick={() => void startTotpSetup()}
                       className="h-10 px-4 rounded-xl bg-[#14532d] text-white text-sm font-semibold disabled:opacity-50"
                     >
-                      Enable 2FA
+                      {t('sec.enable2fa')}
                     </button>
                   )}
                 </div>
 
                 {setupData && (
                   <div className="space-y-3 pt-2 border-t border-slate-200">
-                    <p className="text-xs text-slate-700">
-                      Add this secret key to Apple Passwords, 1Password, or Google Authenticator, then enter the 6-digit code below:
-                    </p>
+                    <p className="text-xs text-slate-700">{t('sec.totpInstructions')}</p>
                     <code className="block rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs font-mono break-all select-all">
                       {setupData.secret}
                     </code>
@@ -193,7 +203,7 @@ export function AppShell() {
                       <input
                         value={totpCode}
                         onChange={(e) => setTotpCode(e.target.value)}
-                        placeholder="6-digit code"
+                        placeholder={t('sec.codePlaceholder')}
                         className="flex-1 h-11 rounded-xl border border-slate-300 px-3 font-mono"
                       />
                       <button
@@ -201,7 +211,7 @@ export function AppShell() {
                         onClick={() => void confirmTotp()}
                         className="h-11 px-4 rounded-xl bg-[#14532d] text-white text-sm font-semibold"
                       >
-                        Verify
+                        {t('sec.verify')}
                       </button>
                     </div>
                   </div>
@@ -212,7 +222,7 @@ export function AppShell() {
                     <input
                       value={totpCode}
                       onChange={(e) => setTotpCode(e.target.value)}
-                      placeholder="Current 6-digit code to disable"
+                      placeholder={t('sec.disablePlaceholder')}
                       className="flex-1 h-11 rounded-xl border border-slate-300 px-3 font-mono text-sm"
                     />
                     <button
@@ -220,7 +230,7 @@ export function AppShell() {
                       onClick={() => void disableTotp()}
                       className="h-11 px-4 rounded-xl bg-red-600 text-white text-sm font-semibold"
                     >
-                      Disable
+                      {t('sec.disable')}
                     </button>
                   </div>
                 )}
@@ -228,7 +238,7 @@ export function AppShell() {
                 {recoveryCodes && (
                   <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 space-y-2">
                     <div className="text-xs font-bold text-emerald-900">
-                      Save these single-use recovery codes now (shown once):
+                      {t('sec.recoveryTitle')}
                     </div>
                     <div className="grid grid-cols-2 gap-1.5 font-mono text-xs text-emerald-950">
                       {recoveryCodes.map((c) => (
@@ -243,11 +253,11 @@ export function AppShell() {
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-              <h3 className="text-base font-bold">Immutable Audit Trail (Recent 50)</h3>
+              <h3 className="text-base font-bold">{t('sec.auditTitle')}</h3>
               {auditQuery.isLoading ? (
-                <p className="text-sm text-slate-500">Loading audit trail…</p>
+                <p className="text-sm text-slate-500">{t('sec.auditLoading')}</p>
               ) : (auditQuery.data?.items.length ?? 0) === 0 ? (
-                <p className="text-sm text-slate-500">No audit entries recorded yet.</p>
+                <p className="text-sm text-slate-500">{t('sec.auditEmpty')}</p>
               ) : (
                 <ul className="divide-y divide-slate-100">
                   {auditQuery.data?.items.map((item) => (
@@ -261,7 +271,7 @@ export function AppShell() {
                         </span>
                       </div>
                       <span className="text-xs text-slate-500 shrink-0">
-                        {new Date(item.created_at).toLocaleString()}
+                        {new Date(item.created_at).toLocaleString(dateLocale)}
                       </span>
                     </li>
                   ))}
@@ -275,20 +285,17 @@ export function AppShell() {
           <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
             <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-900">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Milestone 2 Live · Clients &amp; Properties Ready
+              {t('placeholder.badge')}
             </div>
-            <h2 className="text-xl font-bold capitalize">
-              {tab === 'today' && "Today's Route"}
-              {tab === 'schedule' && 'Weekly Schedule & Recurrence'}
-              {tab === 'ledger' && 'Client Ledger & Payments'}
+            <h2 className="text-xl font-bold">
+              {tab === 'today' && t('placeholder.todayTitle')}
+              {tab === 'schedule' && t('placeholder.scheduleTitle')}
+              {tab === 'ledger' && t('placeholder.ledgerTitle')}
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              {tab === 'today' &&
-                'Coming in Milestone 3: drag-and-drop stop ordering, 1-tap Navigate/Call/SMS, Rain-Day Bulk Push, and instant post-cut completion.'}
-              {tab === 'schedule' &&
-                'Coming in Milestone 3: weekly/biweekly/custom recurrence rules with rolling-horizon job generation that preserves historical snapshots.'}
-              {tab === 'ledger' &&
-                'Coming in Milestone 4: Client Ledger bookkeeping with lump-sum check allocation, partial payments, void-only audit protection, and outstanding balances.'}
+              {tab === 'today' && t('placeholder.todayBody')}
+              {tab === 'schedule' && t('placeholder.scheduleBody')}
+              {tab === 'ledger' && t('placeholder.ledgerBody')}
             </p>
           </section>
         )}

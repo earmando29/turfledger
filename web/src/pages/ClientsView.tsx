@@ -29,7 +29,6 @@ import {
   BILLING_NOTE_PRESETS,
   dollarsToCents,
   formatCents,
-  WEEKDAYS,
   type AddressSuggestion,
   type ClientRecord,
   type ContactMethod,
@@ -39,12 +38,14 @@ import {
   type UpsertClientInput,
   type UpsertPropertyInput,
 } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { openMapsNavigation, openPhoneCall, openSMS } from '../lib/platform';
 
 type SubTab = 'clients' | 'catalog';
 
 export function ClientsView() {
   const qc = useQueryClient();
+  const { t, locale, weekdays, formatBillingNote } = useI18n();
   const [subTab, setSubTab] = useState<SubTab>('clients');
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
@@ -135,6 +136,14 @@ export function ClientsView() {
     }
   }
 
+  const dateLocale = locale === 'es' ? 'es-US' : 'en-US';
+
+  const statusLabel = (status: PropertyStatus) => {
+    if (status === 'active') return t('common.active');
+    if (status === 'paused') return t('common.paused');
+    return t('common.archived');
+  };
+
   // ============================================================
   // CLIENT DETAIL SCREEN (MULTI-PROPERTY + AUDIT TRAIL)
   // ============================================================
@@ -150,12 +159,12 @@ export function ClientsView() {
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#14532d] hover:underline"
         >
           <ArrowLeft className="h-4 w-4" />
-          All Clients
+          {t('crm.allClients')}
         </button>
 
         {detailQuery.isLoading || !c ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
-            Loading client profile…
+            {t('crm.loadingProfile')}
           </div>
         ) : (
           <>
@@ -167,7 +176,7 @@ export function ClientsView() {
                     <h2 className="text-xl font-bold text-[#0f1f17]">{c.full_name}</h2>
                     {c.is_archived && (
                       <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                        Archived
+                        {t('common.archived')}
                       </span>
                     )}
                   </div>
@@ -181,7 +190,7 @@ export function ClientsView() {
                     {c.phone && <span>{c.phone}</span>}
                     {c.email && <span>{c.email}</span>}
                     <span className="uppercase font-semibold text-emerald-800">
-                      Prefers {c.preferred_contact}
+                      {t('crm.prefers')}: {c.preferred_contact}
                     </span>
                   </div>
                 </div>
@@ -193,7 +202,7 @@ export function ClientsView() {
                     className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
                   >
                     <Pencil className="h-3.5 w-3.5" />
-                    Edit
+                    {t('common.edit')}
                   </button>
                   <button
                     type="button"
@@ -203,7 +212,7 @@ export function ClientsView() {
                     className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-amber-50 text-xs font-semibold flex items-center gap-1"
                   >
                     <Archive className="h-3.5 w-3.5" />
-                    {c.is_archived ? 'Restore' : 'Archive'}
+                    {c.is_archived ? t('common.restore') : t('common.archive')}
                   </button>
                 </div>
               </div>
@@ -217,7 +226,7 @@ export function ClientsView() {
                     className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] font-semibold text-sm flex items-center justify-center gap-2"
                   >
                     <Phone className="h-4 w-4" />
-                    Call Client
+                    {t('crm.callClient')}
                   </button>
                   <button
                     type="button"
@@ -225,15 +234,15 @@ export function ClientsView() {
                     className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] font-semibold text-sm flex items-center justify-center gap-2"
                   >
                     <MessageSquare className="h-4 w-4" />
-                    Text (SMS)
+                    {t('crm.textSms')}
                   </button>
                 </div>
               )}
 
               {c.billing_notes && (
                 <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm text-slate-700">
-                  <span className="font-semibold text-slate-900">Billing notes: </span>
-                  {c.billing_notes}
+                  <span className="font-semibold text-slate-900">{t('crm.billingPrefLabel')} </span>
+                  {formatBillingNote(c.billing_notes)}
                 </div>
               )}
             </div>
@@ -249,7 +258,7 @@ export function ClientsView() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <h3 className="text-base font-bold text-[#0f1f17]">
-                        Properties ({activeProps.length})
+                        {t('crm.propertiesHeading')} ({activeProps.length})
                       </h3>
                       {archivedProps.length > 0 && (
                         <button
@@ -261,7 +270,8 @@ export function ClientsView() {
                               : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
                           }`}
                         >
-                          {showArchivedProps ? 'Hide' : 'Show'} Archived ({archivedProps.length})
+                          {showArchivedProps ? t('crm.hideArchived') : t('crm.showArchived')} (
+                          {archivedProps.length})
                         </button>
                       )}
                     </div>
@@ -271,15 +281,15 @@ export function ClientsView() {
                       className="h-10 px-3.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5"
                     >
                       <Plus className="h-4 w-4" />
-                      Add Property
+                      {t('crm.addProperty')}
                     </button>
                   </div>
 
                   {visibleProps.length === 0 ? (
                     <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
                       {archivedProps.length > 0
-                        ? 'All properties for this client are archived. Tap "Show Archived" above to view or restore them.'
-                        : "No properties yet. Add this client's first house or commercial lot above."}
+                        ? t('crm.allArchivedProps')
+                        : t('crm.noPropertiesYet')}
                     </div>
                   ) : (
                     visibleProps.map((prop) => {
@@ -307,7 +317,9 @@ export function ClientsView() {
                               <AlertTriangle className="h-5 w-5 text-red-700 shrink-0 mt-0.5" />
                               <div className="text-sm leading-snug">
                                 <span className="font-bold uppercase tracking-wide text-red-800">
-                                  {prop.has_dog_warning ? 'Dog / Hazard Warning' : 'Property Hazard'}
+                                  {prop.has_dog_warning
+                                    ? t('crm.dogHazardTitle')
+                                    : t('crm.hazardTitle')}
                                 </span>
                                 {prop.hazard_notes && <p className="mt-0.5">{prop.hazard_notes}</p>}
                               </div>
@@ -321,7 +333,7 @@ export function ClientsView() {
                                   {prop.label || prop.address_line1}
                                 </span>
                                 <span
-                                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                                     prop.status === 'active'
                                       ? 'bg-emerald-100 text-emerald-900'
                                       : prop.status === 'paused'
@@ -329,7 +341,7 @@ export function ClientsView() {
                                         : 'bg-slate-200 text-slate-700'
                                   }`}
                                 >
-                                  {prop.status}
+                                  {statusLabel(prop.status)}
                                 </span>
                               </div>
                               <p className="text-sm text-slate-600 mt-0.5">{fullAddress}</p>
@@ -341,8 +353,8 @@ export function ClientsView() {
                               </div>
                               <div className="text-xs text-slate-500">
                                 {prop.default_service_day != null
-                                  ? `Default: ${WEEKDAYS[prop.default_service_day]}`
-                                  : 'Flexible day'}
+                                  ? `${t('crm.defaultDay')}: ${weekdays[prop.default_service_day]}`
+                                  : t('crm.flexibleDay')}
                               </div>
                             </div>
                           </div>
@@ -354,10 +366,9 @@ export function ClientsView() {
                                 type="button"
                                 onClick={() => void copyGateCode(prop.id, prop.gate_code!)}
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 py-1.5 text-xs font-mono font-bold text-slate-900"
-                                title="Tap to copy gate code"
                               >
                                 <KeyRound className="h-3.5 w-3.5 text-slate-700" />
-                                Gate: {prop.gate_code}
+                                {t('crm.gatePrefix')}: {prop.gate_code}
                                 {copiedGateId === prop.id ? (
                                   <Check className="h-3.5 w-3.5 text-emerald-700" />
                                 ) : (
@@ -384,7 +395,7 @@ export function ClientsView() {
                                 className="flex-1 h-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] text-sm font-semibold flex items-center justify-center gap-1.5"
                               >
                                 <RotateCcw className="h-4 w-4" />
-                                Restore Property
+                                {t('crm.restoreProperty')}
                               </button>
                               <button
                                 type="button"
@@ -394,7 +405,7 @@ export function ClientsView() {
                                 className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
                               >
                                 <Pencil className="h-4 w-4" />
-                                Edit
+                                {t('common.edit')}
                               </button>
                             </div>
                           ) : (
@@ -405,7 +416,7 @@ export function ClientsView() {
                                 className="flex-1 min-w-[120px] h-11 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                               >
                                 <Navigation className="h-4 w-4" />
-                                Navigate
+                                {t('crm.navigate')}
                               </button>
                               <button
                                 type="button"
@@ -415,12 +426,12 @@ export function ClientsView() {
                                 {prop.status === 'active' ? (
                                   <>
                                     <PauseCircle className="h-4 w-4 text-amber-700" />
-                                    Pause
+                                    {t('common.pause')}
                                   </>
                                 ) : (
                                   <>
                                     <PlayCircle className="h-4 w-4 text-emerald-700" />
-                                    Resume
+                                    {t('common.resume')}
                                   </>
                                 )}
                               </button>
@@ -432,7 +443,7 @@ export function ClientsView() {
                                 className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
                               >
                                 <Pencil className="h-4 w-4" />
-                                Edit
+                                {t('common.edit')}
                               </button>
                               <button
                                 type="button"
@@ -440,10 +451,9 @@ export function ClientsView() {
                                   archivePropMutation.mutate({ id: prop.id, archived: true })
                                 }
                                 className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-amber-50 hover:text-amber-900 text-sm font-semibold flex items-center gap-1.5"
-                                title="Archive property (preserves historical jobs & payments)"
                               >
                                 <Archive className="h-4 w-4" />
-                                Archive
+                                {t('common.archive')}
                               </button>
                             </div>
                           )}
@@ -458,7 +468,7 @@ export function ClientsView() {
             {/* Entity Audit History */}
             {detail.audit_logs.length > 0 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
-                <h3 className="text-sm font-bold text-slate-800">Client Audit Trail</h3>
+                <h3 className="text-sm font-bold text-slate-800">{t('crm.clientAuditTitle')}</h3>
                 <ul className="divide-y divide-slate-100">
                   {detail.audit_logs.map((log) => (
                     <li
@@ -469,7 +479,7 @@ export function ClientsView() {
                         {log.action}
                       </span>
                       <span className="text-slate-500">
-                        {new Date(log.created_at).toLocaleString()}
+                        {new Date(log.created_at).toLocaleString(dateLocale)}
                       </span>
                     </li>
                   ))}
@@ -518,24 +528,24 @@ export function ClientsView() {
           <button
             type="button"
             onClick={() => setSubTab('clients')}
-            className={`h-9 px-3.5 rounded-lg text-sm font-semibold transition ${
+            className={`h-9 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition ${
               subTab === 'clients'
                 ? 'bg-[#14532d] text-white'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Clients ({clientsQuery.data?.items.length ?? 0})
+            {t('crm.clientsTab')} ({clientsQuery.data?.items.length ?? 0})
           </button>
           <button
             type="button"
             onClick={() => setSubTab('catalog')}
-            className={`h-9 px-3.5 rounded-lg text-sm font-semibold transition ${
+            className={`h-9 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition ${
               subTab === 'catalog'
                 ? 'bg-[#14532d] text-white'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Service Catalog ({catalogQuery.data?.items.length ?? 0})
+            {t('crm.catalogTab')} ({catalogQuery.data?.items.length ?? 0})
           </button>
         </div>
 
@@ -544,10 +554,10 @@ export function ClientsView() {
           onClick={() =>
             subTab === 'clients' ? setEditingClient('new') : setEditingCatalog('new')
           }
-          className="h-11 px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs"
+          className="h-11 px-3.5 sm:px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs shrink-0"
         >
           <Plus className="h-4 w-4" />
-          {subTab === 'clients' ? 'Client' : 'Service'}
+          {subTab === 'clients' ? t('crm.addClient') : t('crm.addService')}
         </button>
       </div>
 
@@ -560,7 +570,7 @@ export function ClientsView() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, company, phone…"
+                placeholder={t('crm.searchPlaceholder')}
                 className="w-full h-12 rounded-xl bg-white border border-slate-300 pl-10 pr-3.5 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
@@ -573,20 +583,18 @@ export function ClientsView() {
                   : 'bg-white border-slate-300 text-slate-700'
               }`}
             >
-              Archived
+              {t('common.archived')}
             </button>
           </div>
 
           {clientsQuery.isLoading ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
-              Loading clients…
+              {t('crm.loadingClients')}
             </div>
           ) : (clientsQuery.data?.items.length ?? 0) === 0 ? (
             <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
-              <p className="font-semibold text-slate-800">No clients found</p>
-              <p className="text-sm text-slate-500">
-                Add your first landscaping client and their property address to get started.
-              </p>
+              <p className="font-semibold text-slate-800">{t('crm.noClientsTitle')}</p>
+              <p className="text-sm text-slate-500">{t('crm.noClientsBody')}</p>
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -603,13 +611,13 @@ export function ClientsView() {
                       </span>
                       {client.is_archived && (
                         <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                          Archived
+                          {t('common.archived')}
                         </span>
                       )}
                       {client.any_dog_warning && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[11px] font-bold text-red-800">
                           <AlertTriangle className="h-3 w-3" />
-                          DOG
+                          {t('crm.dogBadge')}
                         </span>
                       )}
                     </div>
@@ -620,7 +628,9 @@ export function ClientsView() {
                       <span className="inline-flex items-center gap-1 font-medium text-slate-700">
                         <Home className="h-3.5 w-3.5 text-emerald-700" />
                         {client.property_count}{' '}
-                        {client.property_count === 1 ? 'property' : 'properties'}
+                        {client.property_count === 1
+                          ? t('crm.propertySingular')
+                          : t('crm.propertyPlural')}
                       </span>
                       {client.phone && <span>{client.phone}</span>}
                     </div>
@@ -636,8 +646,8 @@ export function ClientsView() {
                         type="button"
                         onClick={() => openPhoneCall(client.phone!)}
                         className="h-11 w-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] flex items-center justify-center"
-                        title={`Call ${client.full_name}`}
-                        aria-label={`Call ${client.full_name}`}
+                        title={`${t('crm.callClient')} ${client.full_name}`}
+                        aria-label={`${t('crm.callClient')} ${client.full_name}`}
                       >
                         <Phone className="h-4 w-4" />
                       </button>
@@ -645,8 +655,8 @@ export function ClientsView() {
                         type="button"
                         onClick={() => openSMS(client.phone!)}
                         className="h-11 w-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] flex items-center justify-center"
-                        title={`Text ${client.full_name}`}
-                        aria-label={`Text ${client.full_name}`}
+                        title={`${t('crm.textSms')} ${client.full_name}`}
+                        aria-label={`${t('crm.textSms')} ${client.full_name}`}
                       >
                         <MessageSquare className="h-4 w-4" />
                       </button>
@@ -660,16 +670,14 @@ export function ClientsView() {
       ) : (
         /* Service Catalog View */
         <div className="space-y-2.5">
-          <p className="text-sm text-slate-600">
-            Reusable add-on services (hedge trimming, leaf bagging, mulch) for 1-tap job line items.
-          </p>
+          <p className="text-sm text-slate-600">{t('catalog.subtitle')}</p>
           {catalogQuery.isLoading ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
-              Loading service catalog…
+              {t('catalog.loading')}
             </div>
           ) : (catalogQuery.data?.items.length ?? 0) === 0 ? (
             <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-              No add-on services yet. Tap <strong>+ Service</strong> to add presets.
+              {t('catalog.empty')}
             </div>
           ) : (
             catalogQuery.data?.items.map((item) => (
@@ -685,7 +693,7 @@ export function ClientsView() {
                     <div className="font-bold text-sm text-[#0f1f17] truncate">{item.name}</div>
                     <div className="text-xs text-slate-500">
                       {formatCents(item.default_price_cents)} ·{' '}
-                      {item.is_taxable ? 'Taxable' : 'Non-taxable'}
+                      {item.is_taxable ? t('catalog.taxable') : t('catalog.nonTaxable')}
                     </div>
                   </div>
                 </div>
@@ -695,14 +703,14 @@ export function ClientsView() {
                     onClick={() => setEditingCatalog(item)}
                     className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold"
                   >
-                    Edit
+                    {t('common.edit')}
                   </button>
                   <button
                     type="button"
                     onClick={() => deactivateCatalogMutation.mutate(item.id)}
                     className="h-10 px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold"
                   >
-                    Remove
+                    {t('common.remove')}
                   </button>
                 </div>
               </div>
@@ -738,7 +746,7 @@ export function ClientsView() {
 }
 
 // ============================================================
-// MODALS
+// MODALS & ADDRESS AUTOCOMPLETE
 // ============================================================
 
 const GEO_BIAS_STORAGE_KEY = 'tl_geo_bias';
@@ -762,7 +770,7 @@ function AddressAutocompleteInput({
   onChange,
   onSelect,
   required = false,
-  placeholder = 'Start typing US street address…',
+  placeholder,
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -770,6 +778,7 @@ function AddressAutocompleteInput({
   required?: boolean;
   placeholder?: string;
 }) {
+  const { t } = useI18n();
   const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -779,7 +788,6 @@ function AddressAutocompleteInput({
   const justSelectedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Auto-acquire proximity bias silently if browser permission is already granted
   useEffect(() => {
     if (geoBias || typeof navigator === 'undefined' || !navigator.geolocation) return;
     if (navigator.permissions?.query) {
@@ -903,7 +911,7 @@ function AddressAutocompleteInput({
         {geoBias ? (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
             <LocateFixed className="h-3 w-3" />
-            Prioritizing nearby US addresses
+            {t('geo.prioritizingNearby')}
           </span>
         ) : (
           <button
@@ -913,7 +921,7 @@ function AddressAutocompleteInput({
             className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#14532d] hover:underline disabled:opacity-50"
           >
             <LocateFixed className="h-3 w-3" />
-            {locating ? 'Locating…' : 'Use my location for nearby suggestions'}
+            {locating ? t('geo.locating') : t('geo.useLocation')}
           </button>
         )}
       </div>
@@ -929,7 +937,7 @@ function AddressAutocompleteInput({
           }}
           onKeyDown={handleKeyDown}
           autoComplete="off"
-          placeholder={placeholder}
+          placeholder={placeholder ?? t('geo.placeholder')}
           className="w-full h-11 rounded-xl border border-slate-300 pl-9 pr-9 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
         />
         {loading && (
@@ -978,6 +986,7 @@ function ClientFormModal({
   onClose: () => void;
   onSaved: (c: ClientRecord) => void;
 }) {
+  const { t, formatBillingNote } = useI18n();
   const [fullName, setFullName] = useState(initial?.full_name ?? '');
   const [companyName, setCompanyName] = useState(initial?.company_name ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? '');
@@ -1025,10 +1034,8 @@ function ClientFormModal({
         ? await api.updateClient(initial.id, payload)
         : await api.createClient(payload);
 
-      // If creating a new client and an address was provided, create their first property automatically.
       if (!initial && address1.trim() !== '') {
         if (!city.trim() || !state.trim() || !postalCode.trim()) {
-          setErr('Client created, but please complete City, State, and ZIP to save the property.');
           onSaved(saved);
           return;
         }
@@ -1046,18 +1053,18 @@ function ClientFormModal({
 
       onSaved(saved);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Failed to save client');
+      setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <ModalShell title={initial ? 'Edit Client' : 'New Client'} onClose={onClose}>
+    <ModalShell title={initial ? t('modal.editClient') : t('modal.newClient')} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-3.5">
         {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
         <div>
-          <label className="block text-sm font-semibold mb-1">Full Name *</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.fullName')}</label>
           <input
             required
             value={fullName}
@@ -1067,7 +1074,7 @@ function ClientFormModal({
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Company / HOA (optional)</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.company')}</label>
           <input
             value={companyName}
             onChange={(e) => setCompanyName(e.target.value)}
@@ -1077,7 +1084,7 @@ function ClientFormModal({
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-semibold mb-1">Phone</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.phone')}</label>
             <input
               type="tel"
               value={phone}
@@ -1087,20 +1094,20 @@ function ClientFormModal({
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold mb-1">Preferred Contact</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.preferredContact')}</label>
             <select
               value={preferredContact}
               onChange={(e) => setPreferredContact(e.target.value as ContactMethod)}
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
             >
-              <option value="sms">Text (SMS)</option>
-              <option value="call">Phone Call</option>
-              <option value="email">Email</option>
+              <option value="sms">{t('modal.contactSms')}</option>
+              <option value="call">{t('modal.contactCall')}</option>
+              <option value="email">{t('modal.contactEmail')}</option>
             </select>
           </div>
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Email</label>
+          <label className="block text-sm font-semibold mb-1">{t('auth.email')}</label>
           <input
             type="email"
             value={email}
@@ -1110,39 +1117,37 @@ function ClientFormModal({
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Billing Preference</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.billingPreference')}</label>
           <select
             value={billingNotes}
             onChange={(e) => setBillingNotes(e.target.value)}
             className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
           >
-            <option value="">Standard (Pay per cut)</option>
+            <option value="">{t('modal.billingStandard')}</option>
             {hasLegacyBillingNote && (
               <option value={initial!.billing_notes!}>{initial!.billing_notes}</option>
             )}
             {BILLING_NOTE_PRESETS.map((preset) => (
               <option key={preset} value={preset}>
-                {preset}
+                {formatBillingNote(preset)}
               </option>
             ))}
           </select>
         </div>
 
-        {/* Optional first property with live address autocomplete during New Client creation */}
         {!initial && (
           <div className="pt-3 border-t border-slate-200 space-y-3">
             <span className="block text-sm font-bold text-[#0f1f17]">
-              Primary Property Address (optional)
+              {t('modal.primaryPropertyOptional')}
             </span>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Street Address (autocomplete)
+                {t('modal.streetAutocomplete')}
               </label>
               <AddressAutocompleteInput
                 value={address1}
                 onChange={setAddress1}
                 onSelect={handleAddressSelect}
-                placeholder="Start typing 303 SE Jayhawk…"
               />
             </div>
             {address1.trim() !== '' && (
@@ -1152,27 +1157,27 @@ function ClientFormModal({
                     required
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    placeholder="City *"
+                    placeholder={t('modal.city')}
                     className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
                   />
                   <input
                     required
                     value={state}
                     onChange={(e) => setState(e.target.value)}
-                    placeholder="State *"
+                    placeholder={t('modal.state')}
                     className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
                   />
                   <input
                     required
                     value={postalCode}
                     onChange={(e) => setPostalCode(e.target.value)}
-                    placeholder="ZIP *"
+                    placeholder={t('modal.zip')}
                     className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Standard Cut Rate ($)
+                    {t('modal.standardRate')}
                   </label>
                   <input
                     type="number"
@@ -1193,7 +1198,7 @@ function ClientFormModal({
           disabled={saving}
           className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
         >
-          {saving ? 'Saving…' : initial ? 'Save Changes' : 'Create Client'}
+          {saving ? t('common.saving') : initial ? t('modal.saveChanges') : t('modal.createClient')}
         </button>
       </form>
     </ModalShell>
@@ -1211,6 +1216,7 @@ function PropertyFormModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t, weekdays } = useI18n();
   const [label, setLabel] = useState(initial?.label ?? '');
   const [address1, setAddress1] = useState(initial?.address_line1 ?? '');
   const [address2, setAddress2] = useState(initial?.address_line2 ?? '');
@@ -1265,51 +1271,50 @@ function PropertyFormModal({
       }
       onSaved();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Failed to save property');
+      setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <ModalShell title={initial ? 'Edit Property' : 'Add Property'} onClose={onClose}>
+    <ModalShell title={initial ? t('modal.editProperty') : t('modal.newProperty')} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-3.5">
         {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-semibold mb-1">Property Label</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.propertyLabel')}</label>
             <input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Main Residence / Rental #2"
+              placeholder={t('modal.propertyLabelPlaceholder')}
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold mb-1">Status</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.status')}</label>
             <select
               value={status}
               onChange={(e) => setStatus(e.target.value as PropertyStatus)}
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
             >
-              <option value="active">Active</option>
-              <option value="paused">Paused</option>
-              <option value="archived">Archived</option>
+              <option value="active">{t('common.active')}</option>
+              <option value="paused">{t('common.paused')}</option>
+              <option value="archived">{t('common.archived')}</option>
             </select>
           </div>
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Street Address *</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.streetAddress')}</label>
           <AddressAutocompleteInput
             required
             value={address1}
             onChange={setAddress1}
             onSelect={handleAddressSelect}
-            placeholder="Start typing 303 SE Jayhawk Blvd…"
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Unit / Suite (optional)</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.unitSuite')}</label>
           <input
             value={address2}
             onChange={(e) => setAddress2(e.target.value)}
@@ -1319,39 +1324,39 @@ function PropertyFormModal({
         </div>
         <div className="grid grid-cols-3 gap-2.5">
           <div className="col-span-1">
-            <label className="block text-sm font-semibold mb-1">City *</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.city')}</label>
             <input
               required
               value={city}
               onChange={(e) => setCity(e.target.value)}
-              placeholder="Austin"
+              placeholder="Bentonville"
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold mb-1">State *</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.state')}</label>
             <input
               required
               value={state}
               onChange={(e) => setState(e.target.value)}
-              placeholder="TX"
+              placeholder="AR"
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold mb-1">ZIP *</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.zip')}</label>
             <input
               required
               value={postalCode}
               onChange={(e) => setPostalCode(e.target.value)}
-              placeholder="78745"
+              placeholder="72712"
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
             />
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-semibold mb-1">Standard Cut Rate ($) *</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.standardRate')}</label>
             <input
               required
               type="number"
@@ -1363,14 +1368,14 @@ function PropertyFormModal({
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold mb-1">Default Service Day</label>
+            <label className="block text-sm font-semibold mb-1">{t('modal.defaultServiceDay')}</label>
             <select
               value={serviceDay}
               onChange={(e) => setServiceDay(e.target.value)}
               className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
             >
-              <option value="">Flexible</option>
-              {WEEKDAYS.map((day, idx) => (
+              <option value="">{t('modal.flexible')}</option>
+              {weekdays.map((day, idx) => (
                 <option key={day} value={idx}>
                   {day}
                 </option>
@@ -1379,11 +1384,11 @@ function PropertyFormModal({
           </div>
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Gate Code / Lock Info</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.gateCode')}</label>
           <input
             value={gateCode}
             onChange={(e) => setGateCode(e.target.value)}
-            placeholder="4829# or Padlock 1104"
+            placeholder={t('modal.gateCodePlaceholder')}
             className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
           />
         </div>
@@ -1394,27 +1399,25 @@ function PropertyFormModal({
             onChange={(e) => setHasDogWarning(e.target.checked)}
             className="h-5 w-5 accent-red-700"
           />
-          <span className="text-sm font-bold text-red-900">
-            Dog Warning (shows high-contrast red alert banner on routes)
-          </span>
+          <span className="text-sm font-bold text-red-900">{t('modal.dogWarningCheckbox')}</span>
         </label>
         <div>
-          <label className="block text-sm font-semibold mb-1">Hazard / Dog Notes</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.hazardNotes')}</label>
           <textarea
             rows={2}
             value={hazardNotes}
             onChange={(e) => setHazardNotes(e.target.value)}
-            placeholder="Text owner 15 min before arrival; check latch…"
+            placeholder={t('modal.hazardNotesPlaceholder')}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Service / Mow Instructions</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.serviceNotes')}</label>
           <textarea
             rows={2}
             value={serviceNotes}
             onChange={(e) => setServiceNotes(e.target.value)}
-            placeholder="Cut height 3.5 in, bag backyard clippings, blow patio…"
+            placeholder={t('modal.serviceNotesPlaceholder')}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
           />
         </div>
@@ -1423,7 +1426,7 @@ function PropertyFormModal({
           disabled={saving}
           className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
         >
-          {saving ? 'Saving…' : initial ? 'Save Property' : 'Add Property'}
+          {saving ? t('common.saving') : initial ? t('modal.saveProperty') : t('crm.addProperty')}
         </button>
       </form>
     </ModalShell>
@@ -1439,6 +1442,7 @@ function CatalogFormModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState(initial?.name ?? '');
   const [priceDollars, setPriceDollars] = useState(
     initial ? (initial.default_price_cents / 100).toFixed(2) : '40.00',
@@ -1468,28 +1472,28 @@ function CatalogFormModal({
       }
       onSaved();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Failed to save service');
+      setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <ModalShell title={initial ? 'Edit Add-On Service' : 'New Add-On Service'} onClose={onClose}>
+    <ModalShell title={initial ? t('modal.editService') : t('modal.newService')} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
         <div>
-          <label className="block text-sm font-semibold mb-1">Service Name *</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.serviceName')}</label>
           <input
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Hedge & Bush Trimming"
+            placeholder={t('modal.serviceNamePlaceholder')}
             className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Default Price ($) *</label>
+          <label className="block text-sm font-semibold mb-1">{t('modal.defaultPrice')}</label>
           <input
             required
             type="number"
@@ -1507,14 +1511,14 @@ function CatalogFormModal({
             onChange={(e) => setIsTaxable(e.target.checked)}
             className="h-4 w-4 accent-emerald-700"
           />
-          Taxable when org sales tax rate &gt; 0%
+          {t('modal.taxableCheckbox')}
         </label>
         <button
           type="submit"
           disabled={saving}
           className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
         >
-          {saving ? 'Saving…' : initial ? 'Save Service' : 'Add Service'}
+          {saving ? t('common.saving') : initial ? t('modal.saveService') : t('modal.addServiceBtn')}
         </button>
       </form>
     </ModalShell>
