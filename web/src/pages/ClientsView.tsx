@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   Building2,
   Check,
   Copy,
+  Download,
   Home,
   KeyRound,
   Loader2,
@@ -22,6 +23,7 @@ import {
   RotateCcw,
   Search,
   Tag,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -29,11 +31,14 @@ import {
   BILLING_NOTE_PRESETS,
   dollarsToCents,
   formatCents,
+  toISODateLocal,
   type AddressSuggestion,
   type ClientRecord,
   type ContactMethod,
+  type ImportResolutionItem,
   type PropertyRecord,
   type PropertyStatus,
+  type RecurrenceKind,
   type ServiceCatalogItem,
   type UpsertClientInput,
   type UpsertPropertyInput,
@@ -41,7 +46,7 @@ import {
 import { useI18n } from '../lib/i18n';
 import { openMapsNavigation, openPhoneCall, openSMS } from '../lib/platform';
 
-type SubTab = 'clients' | 'catalog';
+type SubTab = 'clients' | 'catalog' | 'resolutions';
 
 export function ClientsView() {
   const qc = useQueryClient();
@@ -58,6 +63,8 @@ export function ClientsView() {
     { clientId: string; property: PropertyRecord | null } | null
   >(null);
   const [editingCatalog, setEditingCatalog] = useState<ServiceCatalogItem | 'new' | null>(null);
+  const [showCSVModal, setShowCSVModal] = useState(false);
+  const [resolvingItem, setResolvingItem] = useState<ImportResolutionItem | null>(null);
   const [copiedGateId, setCopiedGateId] = useState<string | null>(null);
 
   const clientsQuery = useQuery({
@@ -74,6 +81,18 @@ export function ClientsView() {
   const catalogQuery = useQuery({
     queryKey: ['catalog'],
     queryFn: () => api.listCatalog(false),
+  });
+
+  const resolutionsQuery = useQuery({
+    queryKey: ['import-resolutions'],
+    queryFn: api.listImportResolutions,
+  });
+
+  const dismissResMutation = useMutation({
+    mutationFn: (id: string) => api.dismissImportItem(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['import-resolutions'] });
+    },
   });
 
   const archiveMutation = useMutation({
@@ -510,6 +529,8 @@ export function ClientsView() {
               setEditingProperty(null);
               void qc.invalidateQueries({ queryKey: ['client', editingProperty.clientId] });
               void qc.invalidateQueries({ queryKey: ['clients'] });
+              void qc.invalidateQueries({ queryKey: ['schedules'] });
+              void qc.invalidateQueries({ queryKey: ['jobs'] });
             }}
           />
         )}
@@ -522,9 +543,9 @@ export function ClientsView() {
   // ============================================================
   return (
     <div className="space-y-4">
-      {/* Sub-navigation: Clients vs. Service Catalog */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
+      {/* Sub-navigation: Clients vs. Service Catalog vs. Resolution Queue */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 flex-wrap">
           <button
             type="button"
             onClick={() => setSubTab('clients')}
@@ -547,18 +568,45 @@ export function ClientsView() {
           >
             {t('crm.catalogTab')} ({catalogQuery.data?.items.length ?? 0})
           </button>
+          {((resolutionsQuery.data?.items.length ?? 0) > 0 || subTab === 'resolutions') && (
+            <button
+              type="button"
+              onClick={() => setSubTab('resolutions')}
+              className={`h-9 px-3 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1 ${
+                subTab === 'resolutions'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {t('crm.needsResolutionBtn')} ({resolutionsQuery.data?.items.length ?? 0})
+            </button>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            subTab === 'clients' ? setEditingClient('new') : setEditingCatalog('new')
-          }
-          className="h-11 px-3.5 sm:px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          {subTab === 'clients' ? t('crm.addClient') : t('crm.addService')}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {subTab === 'clients' && (
+            <button
+              type="button"
+              onClick={() => setShowCSVModal(true)}
+              className="h-11 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+            >
+              <Upload className="h-4 w-4 text-emerald-800" />
+              <span className="hidden sm:inline">{t('crm.importCsvBtn')}</span>
+              <span className="sm:hidden">CSV</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              subTab === 'catalog' ? setEditingCatalog('new') : setEditingClient('new')
+            }
+            className="h-11 px-3.5 sm:px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            {subTab === 'catalog' ? t('crm.addService') : t('crm.addClient')}
+          </button>
+        </div>
       </div>
 
       {subTab === 'clients' ? (
@@ -667,6 +715,65 @@ export function ClientsView() {
             </div>
           )}
         </>
+      ) : subTab === 'resolutions' ? (
+        /* CSV Import Resolution Queue */
+        <div className="space-y-3">
+          <h3 className="text-base font-bold text-[#0f1f17]">{t('crm.resolutionTitle')}</h3>
+          {(resolutionsQuery.data?.items.length ?? 0) === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-emerald-800 font-medium">
+              {t('crm.resolutionEmpty')}
+            </div>
+          ) : (
+            resolutionsQuery.data?.items.map((item) => (
+              <div
+                key={item.id}
+                className="bg-white rounded-2xl border-2 border-amber-300 p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-base text-[#0f1f17]">
+                      {item.parsed_draft.client_name || `Row #${item.row_number}`}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {item.source_filename} · Row {item.row_number}
+                    </div>
+                  </div>
+                </div>
+                <ul className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-900 list-disc list-inside space-y-0.5">
+                  {item.error_reasons.map((reason, idx) => (
+                    <li key={idx}>{reason}</li>
+                  ))}
+                </ul>
+                <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200 font-mono break-all">
+                  {[
+                    item.parsed_draft.address_line1,
+                    item.parsed_draft.city,
+                    item.parsed_draft.state,
+                    item.parsed_draft.postal_code,
+                  ]
+                    .filter(Boolean)
+                    .join(', ') || JSON.stringify(item.raw_row)}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResolvingItem(item)}
+                    className="flex-1 h-11 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold"
+                  >
+                    {t('crm.fixAndImport')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissResMutation.mutate(item.id)}
+                    className="h-11 px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-red-50 hover:text-red-700 text-sm font-semibold"
+                  >
+                    {t('crm.dismissRow')}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       ) : (
         /* Service Catalog View */
         <div className="space-y-2.5">
@@ -726,6 +833,8 @@ export function ClientsView() {
           onSaved={(saved) => {
             setEditingClient(null);
             void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['schedules'] });
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
             setSelectedClientId(saved.id);
           }}
         />
@@ -738,6 +847,36 @@ export function ClientsView() {
           onSaved={() => {
             setEditingCatalog(null);
             void qc.invalidateQueries({ queryKey: ['catalog'] });
+          }}
+        />
+      )}
+
+      {showCSVModal && (
+        <CSVImportModal
+          onClose={() => setShowCSVModal(false)}
+          onCompleted={(needsRes) => {
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['schedules'] });
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['import-resolutions'] });
+            if (needsRes > 0) {
+              setShowCSVModal(false);
+              setSubTab('resolutions');
+            }
+          }}
+        />
+      )}
+
+      {resolvingItem && (
+        <ResolveImportModal
+          item={resolvingItem}
+          onClose={() => setResolvingItem(null)}
+          onResolved={() => {
+            setResolvingItem(null);
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['schedules'] });
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['import-resolutions'] });
           }}
         />
       )}
@@ -986,7 +1125,7 @@ function ClientFormModal({
   onClose: () => void;
   onSaved: (c: ClientRecord) => void;
 }) {
-  const { t, formatBillingNote } = useI18n();
+  const { t, weekdays, formatBillingNote } = useI18n();
   const [fullName, setFullName] = useState(initial?.full_name ?? '');
   const [companyName, setCompanyName] = useState(initial?.company_name ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? '');
@@ -996,12 +1135,16 @@ function ClientFormModal({
   );
   const [billingNotes, setBillingNotes] = useState(initial?.billing_notes ?? '');
 
-  // Optional initial property fields when creating a brand-new client
+  // Optional initial property + auto-schedule fields when creating a brand-new client
   const [address1, setAddress1] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [rateDollars, setRateDollars] = useState('60.00');
+  const [autoSchedule, setAutoSchedule] = useState(true);
+  const [schedKind, setSchedKind] = useState<RecurrenceKind>('weekly');
+  const [schedDay, setSchedDay] = useState<string>(String(new Date().getDay()));
+  const [schedAnchor, setSchedAnchor] = useState(() => toISODateLocal(new Date()));
 
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -1039,7 +1182,7 @@ function ClientFormModal({
           onSaved(saved);
           return;
         }
-        await api.createProperty(saved.id, {
+        const prop = await api.createProperty(saved.id, {
           label: 'Main Residence',
           address_line1: address1,
           city,
@@ -1047,8 +1190,19 @@ function ClientFormModal({
           postal_code: postalCode,
           has_dog_warning: false,
           default_rate_cents: dollarsToCents(rateDollars),
+          default_service_day: Number(schedDay),
           status: 'active',
         });
+        if (autoSchedule) {
+          await api.createSchedule({
+            property_id: prop.id,
+            title: 'Standard Lawn Service',
+            recurrence_kind: schedKind,
+            day_of_week: schedKind === 'weekly' || schedKind === 'biweekly' ? Number(schedDay) : null,
+            anchor_date: schedAnchor,
+            is_active: true,
+          });
+        }
       }
 
       onSaved(saved);
@@ -1188,6 +1342,45 @@ function ClientFormModal({
                     className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
                   />
                 </div>
+                <label className="flex items-center gap-2.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-bold text-emerald-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoSchedule}
+                    onChange={(e) => setAutoSchedule(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-700"
+                  />
+                  {t('crm.autoScheduleToggle')}
+                </label>
+                {autoSchedule && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <select
+                      value={schedKind}
+                      onChange={(e) => setSchedKind(e.target.value as RecurrenceKind)}
+                      className="h-10 rounded-xl border border-slate-300 px-2 text-xs bg-white"
+                    >
+                      <option value="weekly">{t('sched.weekly')}</option>
+                      <option value="biweekly">{t('sched.biweekly')}</option>
+                      <option value="monthly">{t('sched.monthly')}</option>
+                    </select>
+                    <select
+                      value={schedDay}
+                      onChange={(e) => setSchedDay(e.target.value)}
+                      className="h-10 rounded-xl border border-slate-300 px-2 text-xs bg-white"
+                    >
+                      {weekdays.map((d, idx) => (
+                        <option key={d} value={idx}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="date"
+                      value={schedAnchor}
+                      onChange={(e) => setSchedAnchor(e.target.value)}
+                      className="h-10 rounded-xl border border-slate-300 px-2 text-xs"
+                    />
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -1234,6 +1427,9 @@ function PropertyFormModal({
   const [hazardNotes, setHazardNotes] = useState(initial?.hazard_notes ?? '');
   const [serviceNotes, setServiceNotes] = useState(initial?.service_notes ?? '');
   const [status, setStatus] = useState<PropertyStatus>(initial?.status ?? 'active');
+  const [autoSchedule, setAutoSchedule] = useState(!initial);
+  const [schedKind, setSchedKind] = useState<RecurrenceKind>('weekly');
+  const [schedAnchor, setSchedAnchor] = useState(() => toISODateLocal(new Date()));
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -1267,7 +1463,18 @@ function PropertyFormModal({
       if (initial) {
         await api.updateProperty(initial.id, payload);
       } else {
-        await api.createProperty(clientId, payload);
+        const created = await api.createProperty(clientId, payload);
+        if (autoSchedule && status === 'active') {
+          const dow = serviceDay !== '' ? Number(serviceDay) : new Date().getDay();
+          await api.createSchedule({
+            property_id: created.id,
+            title: 'Standard Lawn Service',
+            recurrence_kind: schedKind,
+            day_of_week: schedKind === 'weekly' || schedKind === 'biweekly' ? dow : null,
+            anchor_date: schedAnchor,
+            is_active: true,
+          });
+        }
       }
       onSaved();
     } catch (error) {
@@ -1421,6 +1628,38 @@ function PropertyFormModal({
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
           />
         </div>
+        {!initial && (
+          <div className="space-y-2.5 pt-1">
+            <label className="flex items-center gap-2.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm font-bold text-emerald-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSchedule}
+                onChange={(e) => setAutoSchedule(e.target.checked)}
+                className="h-4 w-4 accent-emerald-700"
+              />
+              {t('crm.autoScheduleToggle')}
+            </label>
+            {autoSchedule && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <select
+                  value={schedKind}
+                  onChange={(e) => setSchedKind(e.target.value as RecurrenceKind)}
+                  className="h-11 rounded-xl border border-slate-300 px-3 text-sm bg-white"
+                >
+                  <option value="weekly">{t('sched.weekly')}</option>
+                  <option value="biweekly">{t('sched.biweekly')}</option>
+                  <option value="monthly">{t('sched.monthly')}</option>
+                </select>
+                <input
+                  type="date"
+                  value={schedAnchor}
+                  onChange={(e) => setSchedAnchor(e.target.value)}
+                  className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+                />
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="submit"
           disabled={saving}
@@ -1519,6 +1758,327 @@ function CatalogFormModal({
           className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
         >
           {saving ? t('common.saving') : initial ? t('modal.saveService') : t('modal.addServiceBtn')}
+        </button>
+      </form>
+    </ModalShell>
+  );
+}
+
+function CSVImportModal({
+  onClose,
+  onCompleted,
+}: {
+  onClose: () => void;
+  onCompleted: (needsResolution: number) => void;
+}) {
+  const { t } = useI18n();
+  const [filename, setFilename] = useState('clients.csv');
+  const [csvText, setCsvText] = useState('');
+  const [skipGeocode, setSkipGeocode] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [result, setResult] = useState<{
+    imported_clients: number;
+    imported_properties: number;
+    imported_schedules: number;
+    needs_resolution_count: number;
+  } | null>(null);
+
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFilename(file.name);
+    setCsvText(await file.text());
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!csvText.trim()) return;
+    setErr(null);
+    setSubmitting(true);
+    try {
+      const res = await api.importCSVText({
+        filename,
+        csv_text: csvText,
+        skip_geocode: skipGeocode,
+      });
+      setResult(res);
+      onCompleted(res.needs_resolution_count);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <ModalShell title={t('crm.csvModalTitle')} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="text-sm text-slate-600 leading-relaxed">{t('crm.csvModalDesc')}</p>
+
+        <a
+          href={api.csvTemplateUrl}
+          className="inline-flex items-center gap-2 text-xs font-bold text-[#14532d] bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xl hover:bg-emerald-100"
+        >
+          <Download className="h-4 w-4" />
+          {t('crm.downloadTemplate')}
+        </a>
+
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
+        {result && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-sm text-emerald-950 space-y-1">
+            <div className="font-bold">{t('crm.importResultSummary')}</div>
+            <div className="text-xs">
+              Clients: {result.imported_clients} · Properties: {result.imported_properties} ·
+              Schedules: {result.imported_schedules} · Needs Resolution:{' '}
+              <strong>{result.needs_resolution_count}</strong>
+            </div>
+          </div>
+        )}
+
+        <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 p-5 cursor-pointer text-center gap-1.5">
+          <Upload className="h-6 w-6 text-emerald-800" />
+          <span className="text-sm font-semibold text-slate-800">
+            {csvText ? `${filename} (${csvText.split('\n').length} lines)` : t('crm.chooseCsvFile')}
+          </span>
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={(e) => void handleFileChange(e)}
+            className="hidden"
+          />
+        </label>
+
+        <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700">
+          <input
+            type="checkbox"
+            checked={skipGeocode}
+            onChange={(e) => setSkipGeocode(e.target.checked)}
+            className="h-4 w-4 accent-emerald-700"
+          />
+          {t('crm.skipGeocodeCheck')}
+        </label>
+
+        <button
+          type="submit"
+          disabled={submitting || !csvText.trim()}
+          className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-50"
+        >
+          {submitting ? t('common.saving') : t('crm.runImportBtn')}
+        </button>
+      </form>
+    </ModalShell>
+  );
+}
+
+function ResolveImportModal({
+  item,
+  onClose,
+  onResolved,
+}: {
+  item: ImportResolutionItem;
+  onClose: () => void;
+  onResolved: () => void;
+}) {
+  const { t, weekdays, formatBillingNote } = useI18n();
+  const d = item.parsed_draft;
+  const [fullName, setFullName] = useState(d.client_name ?? '');
+  const [phone, setPhone] = useState(d.phone ?? '');
+  const [billingNotes, setBillingNotes] = useState(d.billing_preference ?? '');
+  const [address1, setAddress1] = useState(d.address_line1 ?? '');
+  const [city, setCity] = useState(d.city ?? '');
+  const [state, setState] = useState(d.state ?? '');
+  const [postalCode, setPostalCode] = useState(d.postal_code ?? '');
+  const [rateDollars, setRateDollars] = useState(((d.rate_cents || 6000) / 100).toFixed(2));
+  const [autoSchedule, setAutoSchedule] = useState(true);
+  const [schedKind, setSchedKind] = useState<RecurrenceKind>(
+    d.frequency === 'biweekly' || d.frequency === 'monthly' ? d.frequency : 'weekly',
+  );
+  const [schedDay, setSchedDay] = useState(String(d.service_day ?? new Date().getDay()));
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  function handleAddressSelect(s: AddressSuggestion) {
+    setAddress1(s.address_line1);
+    if (s.city) setCity(s.city);
+    if (s.state) setState(s.state);
+    if (s.postal_code) setPostalCode(s.postal_code);
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setSaving(true);
+    try {
+      await api.resolveImportItem(item.id, {
+        client: {
+          full_name: fullName,
+          company_name: d.company_name,
+          phone,
+          email: d.email,
+          preferred_contact: d.preferred_contact || 'sms',
+          billing_notes: billingNotes,
+        },
+        property: {
+          label: d.property_label || 'Main Residence',
+          address_line1: address1,
+          city,
+          state,
+          postal_code: postalCode,
+          gate_code: d.gate_code,
+          has_dog_warning: d.has_dog_warning,
+          hazard_notes: d.hazard_notes,
+          service_notes: d.service_notes,
+          default_rate_cents: dollarsToCents(rateDollars),
+          default_service_day: Number(schedDay),
+          status: 'active',
+        },
+        schedule: autoSchedule
+          ? {
+              enabled: true,
+              recurrence_kind: schedKind,
+              day_of_week: Number(schedDay),
+              anchor_date: toISODateLocal(new Date()),
+            }
+          : undefined,
+      });
+      onResolved();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell title={`${t('crm.resolveModalTitle')} #${item.row_number}`} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        <ul className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-900 list-disc list-inside">
+          {item.error_reasons.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
+        </ul>
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('modal.fullName')}</label>
+            <input
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('modal.phone')}</label>
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">{t('modal.billingPreference')}</label>
+          <select
+            value={billingNotes}
+            onChange={(e) => setBillingNotes(e.target.value)}
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+          >
+            <option value="">{t('modal.billingStandard')}</option>
+            {BILLING_NOTE_PRESETS.map((preset) => (
+              <option key={preset} value={preset}>
+                {formatBillingNote(preset)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">{t('modal.streetAddress')}</label>
+          <AddressAutocompleteInput
+            required
+            value={address1}
+            onChange={setAddress1}
+            onSelect={handleAddressSelect}
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <input
+            required
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+            placeholder={t('modal.city')}
+            className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+          />
+          <input
+            required
+            value={state}
+            onChange={(e) => setState(e.target.value)}
+            placeholder={t('modal.state')}
+            className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+          />
+          <input
+            required
+            value={postalCode}
+            onChange={(e) => setPostalCode(e.target.value)}
+            placeholder={t('modal.zip')}
+            className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('modal.standardRate')}</label>
+            <input
+              required
+              type="number"
+              step="0.01"
+              min="0"
+              value={rateDollars}
+              onChange={(e) => setRateDollars(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('modal.defaultServiceDay')}</label>
+            <select
+              value={schedDay}
+              onChange={(e) => setSchedDay(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+            >
+              {weekdays.map((w, idx) => (
+                <option key={w} value={idx}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <label className="flex items-center gap-2.5 text-sm font-semibold text-emerald-950">
+          <input
+            type="checkbox"
+            checked={autoSchedule}
+            onChange={(e) => setAutoSchedule(e.target.checked)}
+            className="h-4 w-4 accent-emerald-700"
+          />
+          {t('crm.autoScheduleToggle')}
+        </label>
+        {autoSchedule && (
+          <select
+            value={schedKind}
+            onChange={(e) => setSchedKind(e.target.value as RecurrenceKind)}
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-sm bg-white"
+          >
+            <option value="weekly">{t('sched.weekly')}</option>
+            <option value="biweekly">{t('sched.biweekly')}</option>
+            <option value="monthly">{t('sched.monthly')}</option>
+          </select>
+        )}
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
+        >
+          {saving ? t('common.saving') : t('crm.fixAndImport')}
         </button>
       </form>
     </ModalShell>

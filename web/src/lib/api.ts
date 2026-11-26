@@ -191,6 +191,9 @@ export interface ScheduleListItem {
   client_name: string;
 }
 
+export type PaymentMethod = 'cash' | 'check' | 'zelle' | 'venmo' | 'card' | 'other';
+export type PaymentState = 'unbilled' | 'unpaid' | 'partial' | 'paid' | 'waived';
+
 export interface RouteJobItem {
   id: string;
   organization_id: string;
@@ -211,6 +214,7 @@ export interface RouteJobItem {
   client_name: string;
   client_phone?: string | null;
   client_preferred_contact: ContactMethod;
+  client_billing_notes?: string | null;
   property_label?: string | null;
   address_line1: string;
   address_line2?: string | null;
@@ -225,6 +229,144 @@ export interface RouteJobItem {
   service_notes?: string | null;
   schedule_title?: string | null;
   recurrence_kind?: RecurrenceKind | null;
+  paid_cents: number;
+  balance_due_cents: number;
+  payment_state: PaymentState;
+}
+
+export interface JobLineItem {
+  id: string;
+  job_id: string;
+  catalog_item_id?: string | null;
+  description: string;
+  unit_price_cents: number;
+  line_total_cents: number;
+  is_taxable: boolean;
+  sort_order: number;
+}
+
+export interface RainPushHouse {
+  job_id: string;
+  prev_route_order: number;
+  client_name: string;
+  property_label?: string;
+  address: string;
+}
+
+export interface RainPushBatch {
+  id: string;
+  from_date: string;
+  to_date: string;
+  note: string;
+  houses: RainPushHouse[];
+  created_at: string;
+}
+
+export interface ClientBalanceItem {
+  client_id: string;
+  client_name: string;
+  company_name?: string | null;
+  phone?: string | null;
+  preferred_contact: ContactMethod;
+  total_billed_cents: number;
+  total_paid_cents: number;
+  balance_due_cents: number;
+  credit_cents: number;
+  unpaid_jobs_count: number;
+  oldest_unpaid_date?: string | null;
+}
+
+export interface PaymentRecord {
+  id: string;
+  client_id: string;
+  client_name?: string;
+  amount_cents: number;
+  allocated_cents: number;
+  method: PaymentMethod;
+  reference_number?: string | null;
+  received_at: string;
+  notes?: string | null;
+  status: 'posted' | 'voided';
+  voided_at?: string | null;
+  void_reason?: string | null;
+}
+
+export interface LedgerDashboardResponse {
+  metrics: {
+    collected_period_cents: number;
+    billed_period_cents: number;
+    outstanding_ar_cents: number;
+    active_clients_count: number;
+  };
+  client_balances: ClientBalanceItem[];
+  recent_payments: PaymentRecord[];
+}
+
+export interface UnpaidJobItem {
+  id: string;
+  scheduled_date: string;
+  total_cents: number;
+  address_line1: string;
+  property_label?: string | null;
+  billable_cents: number;
+  paid_cents: number;
+  balance_due_cents: number;
+  payment_state: PaymentState;
+}
+
+export interface ClientLedgerResponse {
+  client: ClientRecord;
+  summary: {
+    total_billed_cents: number;
+    total_paid_cents: number;
+    balance_due_cents: number;
+    credit_cents: number;
+  };
+  unpaid_jobs: UnpaidJobItem[];
+  jobs: Array<{
+    id: string;
+    scheduled_date: string;
+    status: JobStatus;
+    total_cents: number;
+    property_label?: string | null;
+    address_line1: string;
+    paid_cents: number;
+    balance_due_cents: number;
+    payment_state: PaymentState;
+  }>;
+  payments: PaymentRecord[];
+}
+
+export interface ImportResolutionDraft {
+  client_name: string;
+  company_name: string;
+  phone: string;
+  email: string;
+  preferred_contact: ContactMethod;
+  billing_preference: string;
+  property_label: string;
+  address_line1: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  rate_cents: number;
+  frequency: string;
+  service_day?: number | null;
+  gate_code: string;
+  has_dog_warning: boolean;
+  hazard_notes: string;
+  service_notes: string;
+}
+
+export interface ImportResolutionItem {
+  id: string;
+  source_filename: string;
+  row_number: number;
+  status: 'pending' | 'resolved' | 'dismissed';
+  raw_row: Record<string, string>;
+  parsed_draft: ImportResolutionDraft;
+  error_reasons: string[];
+  created_at: string;
 }
 
 export interface UpsertScheduleInput {
@@ -441,9 +583,114 @@ export const api = {
       body: JSON.stringify({ date, job_ids }),
     }),
   rainPush: (body: { from_date: string; to_date: string; note?: string }) =>
-    request<{ moved_count: number; from_date: string; to_date: string }>('/api/v1/routes/rain-push', {
+    request<{ batch_id: string; moved_count: number; from_date: string; to_date: string }>(
+      '/api/v1/routes/rain-push',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  listActiveRainPushes: () =>
+    request<{ items: RainPushBatch[] }>('/api/v1/routes/rain-pushes'),
+  revertRainPush: (batchId: string) =>
+    request<{ reverted_count: number; from_date: string; to_date: string }>(
+      `/api/v1/routes/rain-push/${batchId}/revert`,
+      { method: 'POST' },
+    ),
+
+  // Job Detail & Line Items
+  getJob: (id: string) =>
+    request<{ job: RouteJobItem; line_items: JobLineItem[]; audit_logs: AuditLogItem[] }>(
+      `/api/v1/jobs/${id}`,
+    ),
+  addJobLineItem: (
+    jobId: string,
+    body: { catalog_item_id?: string; description?: string; quantity?: number; unit_price_cents?: number },
+  ) =>
+    request<{ line_item: JobLineItem }>(`/api/v1/jobs/${jobId}/line-items`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  deleteJobLineItem: (jobId: string, itemId: string) =>
+    request<{ job: RouteJobItem }>(`/api/v1/jobs/${jobId}/line-items/${itemId}`, {
+      method: 'DELETE',
+    }),
+
+  // Client Ledger & Void-Only Payments
+  ledgerDashboard: () => request<LedgerDashboardResponse>('/api/v1/ledger/dashboard'),
+  getClientLedger: (clientId: string) =>
+    request<ClientLedgerResponse>(`/api/v1/clients/${clientId}/ledger`),
+  recordPayment: (body: {
+    client_id?: string;
+    job_id?: string;
+    mark_completed?: boolean;
+    amount_cents: number;
+    method: PaymentMethod;
+    reference_number?: string;
+    notes?: string;
+    auto_allocate_fifo?: boolean;
+    allocations?: Array<{ job_id: string; amount_cents: number }>;
+  }) =>
+    request<{ payment: PaymentRecord; unallocated_credit: number }>('/api/v1/payments', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  voidPayment: (paymentId: string, reason: string) =>
+    request<PaymentRecord>(`/api/v1/payments/${paymentId}/void`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  // CSV Bulk Import & Resolution Queue
+  csvTemplateUrl: '/api/v1/import/csv/template',
+  importCSVText: (body: { filename: string; csv_text: string; skip_geocode?: boolean }) =>
+    request<{
+      filename: string;
+      imported_clients: number;
+      imported_properties: number;
+      imported_schedules: number;
+      needs_resolution_count: number;
+    }>('/api/v1/import/csv', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listImportResolutions: () =>
+    request<{ items: ImportResolutionItem[] }>('/api/v1/import/resolutions'),
+  resolveImportItem: (
+    id: string,
+    body: {
+      client: UpsertClientInput;
+      property: UpsertPropertyInput;
+      schedule?: {
+        enabled: boolean;
+        recurrence_kind: RecurrenceKind;
+        interval_days?: number | null;
+        day_of_week?: number | null;
+        anchor_date: string;
+      };
+    },
+  ) =>
+    request<{ client_id: string; property_id: string }>(`/api/v1/import/resolutions/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  dismissImportItem: (id: string) =>
+    request<ImportResolutionItem>(`/api/v1/import/resolutions/${id}/dismiss`, {
+      method: 'POST',
+    }),
+
+  // Per-Org Versioned JSON Backup & Restore
+  backupExportUrl: '/api/v1/backup/export',
+  backupImport: (bundle: unknown) =>
+    request<{
+      restored_clients: number;
+      restored_properties: number;
+      restored_schedules: number;
+      restored_jobs: number;
+      restored_payments: number;
+    }>('/api/v1/backup/import', {
+      method: 'POST',
+      body: JSON.stringify(bundle),
     }),
 };
 

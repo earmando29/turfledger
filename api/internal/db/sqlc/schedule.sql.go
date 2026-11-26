@@ -625,6 +625,7 @@ SELECT
     c.full_name AS client_name,
     c.phone AS client_phone,
     c.preferred_contact AS client_preferred_contact,
+    c.billing_notes AS client_billing_notes,
     p.label AS property_label,
     p.address_line1,
     p.address_line2,
@@ -638,10 +639,14 @@ SELECT
     p.hazard_notes,
     p.service_notes,
     s.title AS schedule_title,
-    s.recurrence_kind
+    s.recurrence_kind,
+    vb.paid_cents::BIGINT AS paid_cents,
+    vb.balance_due_cents::BIGINT AS balance_due_cents,
+    vb.payment_state::TEXT AS payment_state
 FROM jobs j
 JOIN clients c ON c.id = j.client_id AND c.organization_id = j.organization_id
 JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
+JOIN v_job_billing vb ON vb.job_id = j.id
 LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = j.organization_id
 WHERE j.organization_id = $1
   AND j.scheduled_date >= $2::DATE
@@ -679,6 +684,7 @@ type ListJobsByDateRangeRow struct {
 	ClientName             string          `json:"client_name"`
 	ClientPhone            *string         `json:"client_phone"`
 	ClientPreferredContact ContactMethod   `json:"client_preferred_contact"`
+	ClientBillingNotes     *string         `json:"client_billing_notes"`
 	PropertyLabel          *string         `json:"property_label"`
 	AddressLine1           string          `json:"address_line1"`
 	AddressLine2           *string         `json:"address_line2"`
@@ -693,6 +699,9 @@ type ListJobsByDateRangeRow struct {
 	ServiceNotes           *string         `json:"service_notes"`
 	ScheduleTitle          *string         `json:"schedule_title"`
 	RecurrenceKind         *RecurrenceKind `json:"recurrence_kind"`
+	PaidCents              int64           `json:"paid_cents"`
+	BalanceDueCents        int64           `json:"balance_due_cents"`
+	PaymentState           string          `json:"payment_state"`
 }
 
 func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRangeParams) ([]ListJobsByDateRangeRow, error) {
@@ -728,6 +737,7 @@ func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRan
 			&i.ClientName,
 			&i.ClientPhone,
 			&i.ClientPreferredContact,
+			&i.ClientBillingNotes,
 			&i.PropertyLabel,
 			&i.AddressLine1,
 			&i.AddressLine2,
@@ -742,6 +752,9 @@ func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRan
 			&i.ServiceNotes,
 			&i.ScheduleTitle,
 			&i.RecurrenceKind,
+			&i.PaidCents,
+			&i.BalanceDueCents,
+			&i.PaymentState,
 		); err != nil {
 			return nil, err
 		}
@@ -754,11 +767,20 @@ func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRan
 }
 
 const listScheduledJobsForDate = `-- name: ListScheduledJobsForDate :many
-SELECT id, organization_id, client_id, property_id, schedule_id, assigned_user_id, original_anchor_date, scheduled_date, route_order, status, is_waived, subtotal_cents, tax_rate_bps, tax_cents, total_cents, completion_notes, completed_at, completed_by_user_id, created_at, updated_at FROM jobs
-WHERE organization_id = $1
-  AND scheduled_date = $2
-  AND status = 'scheduled'
-ORDER BY route_order ASC, created_at ASC
+SELECT
+    j.id, j.organization_id, j.client_id, j.property_id, j.schedule_id, j.assigned_user_id, j.original_anchor_date, j.scheduled_date, j.route_order, j.status, j.is_waived, j.subtotal_cents, j.tax_rate_bps, j.tax_cents, j.total_cents, j.completion_notes, j.completed_at, j.completed_by_user_id, j.created_at, j.updated_at,
+    c.full_name AS client_name,
+    p.label AS property_label,
+    p.address_line1,
+    p.city,
+    p.state
+FROM jobs j
+JOIN clients c ON c.id = j.client_id AND c.organization_id = j.organization_id
+JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
+WHERE j.organization_id = $1
+  AND j.scheduled_date = $2
+  AND j.status = 'scheduled'
+ORDER BY j.route_order ASC, j.created_at ASC
 `
 
 type ListScheduledJobsForDateParams struct {
@@ -766,15 +788,43 @@ type ListScheduledJobsForDateParams struct {
 	ScheduledDate  pgtype.Date `json:"scheduled_date"`
 }
 
-func (q *Queries) ListScheduledJobsForDate(ctx context.Context, arg ListScheduledJobsForDateParams) ([]Job, error) {
+type ListScheduledJobsForDateRow struct {
+	ID                 uuid.UUID     `json:"id"`
+	OrganizationID     uuid.UUID     `json:"organization_id"`
+	ClientID           uuid.UUID     `json:"client_id"`
+	PropertyID         uuid.UUID     `json:"property_id"`
+	ScheduleID         uuid.NullUUID `json:"schedule_id"`
+	AssignedUserID     uuid.NullUUID `json:"assigned_user_id"`
+	OriginalAnchorDate pgtype.Date   `json:"original_anchor_date"`
+	ScheduledDate      pgtype.Date   `json:"scheduled_date"`
+	RouteOrder         int32         `json:"route_order"`
+	Status             JobStatus     `json:"status"`
+	IsWaived           bool          `json:"is_waived"`
+	SubtotalCents      int64         `json:"subtotal_cents"`
+	TaxRateBps         int32         `json:"tax_rate_bps"`
+	TaxCents           int64         `json:"tax_cents"`
+	TotalCents         int64         `json:"total_cents"`
+	CompletionNotes    *string       `json:"completion_notes"`
+	CompletedAt        *time.Time    `json:"completed_at"`
+	CompletedByUserID  uuid.NullUUID `json:"completed_by_user_id"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at"`
+	ClientName         string        `json:"client_name"`
+	PropertyLabel      *string       `json:"property_label"`
+	AddressLine1       string        `json:"address_line1"`
+	City               string        `json:"city"`
+	State              string        `json:"state"`
+}
+
+func (q *Queries) ListScheduledJobsForDate(ctx context.Context, arg ListScheduledJobsForDateParams) ([]ListScheduledJobsForDateRow, error) {
 	rows, err := q.db.Query(ctx, listScheduledJobsForDate, arg.OrganizationID, arg.ScheduledDate)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Job{}
+	items := []ListScheduledJobsForDateRow{}
 	for rows.Next() {
-		var i Job
+		var i ListScheduledJobsForDateRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrganizationID,
@@ -796,6 +846,11 @@ func (q *Queries) ListScheduledJobsForDate(ctx context.Context, arg ListSchedule
 			&i.CompletedByUserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ClientName,
+			&i.PropertyLabel,
+			&i.AddressLine1,
+			&i.City,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}

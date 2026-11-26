@@ -30,6 +30,7 @@ type geocodeCacheEntry struct {
 
 type geocodeProxy struct {
 	suggestURL string
+	censusURL  string
 	client     *http.Client
 	mu         sync.Mutex
 	cache      map[string]geocodeCacheEntry
@@ -38,9 +39,71 @@ type geocodeProxy struct {
 func newGeocodeProxy() *geocodeProxy {
 	return &geocodeProxy{
 		suggestURL: "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest",
+		censusURL:  "https://geocoding.geo.census.gov/geocoder/locations/address",
 		client:     &http.Client{Timeout: 5 * time.Second},
 		cache:      make(map[string]geocodeCacheEntry),
 	}
+}
+
+type censusGeocodeResponse struct {
+	Result struct {
+		AddressMatches []struct {
+			MatchedAddress string `json:"matchedAddress"`
+			Coordinates    struct {
+				X float64 `json:"x"` // longitude
+				Y float64 `json:"y"` // latitude
+			} `json:"coordinates"`
+		} `json:"addressMatches"`
+	} `json:"result"`
+}
+
+// resolveUSCoordinates uses the free, US Government public-domain Census Geocoder so
+// property lat/lng can be legally persisted in PostgreSQL for offline on-demand "Near Me" sorting.
+func (g *geocodeProxy) resolveUSCoordinates(ctx context.Context, line1, city, state, postal string) (lat, lng *float64, matched bool) {
+	if strings.TrimSpace(line1) == "" || strings.TrimSpace(city) == "" || strings.TrimSpace(state) == "" {
+		return nil, nil, false
+	}
+	u, err := url.Parse(g.censusURL)
+	if err != nil {
+		return nil, nil, false
+	}
+	q := u.Query()
+	q.Set("street", strings.TrimSpace(line1))
+	q.Set("city", strings.TrimSpace(city))
+	q.Set("state", normalizeState(state))
+	if z := strings.TrimSpace(postal); z != "" {
+		q.Set("zip", z)
+	}
+	q.Set("benchmark", "Public_AR_Current")
+	q.Set("format", "json")
+	u.RawQuery = q.Encode()
+
+	cCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cCtx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, nil, false
+	}
+	req.Header.Set("User-Agent", "TurfLedger/1.0 (+https://turf.peanutdevs.com)")
+
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, false
+	}
+	var parsed censusGeocodeResponse
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return nil, nil, false
+	}
+	if len(parsed.Result.AddressMatches) == 0 {
+		return nil, nil, false
+	}
+	coords := parsed.Result.AddressMatches[0].Coordinates
+	la, ln := coords.Y, coords.X
+	return &la, &ln, true
 }
 
 type arcgisSuggestResponse struct {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"math/big"
@@ -962,8 +963,17 @@ type rainPushRequest struct {
 	Note     string `json:"note"`
 }
 
+type rainPushSnapshot struct {
+	JobID          uuid.UUID `json:"job_id"`
+	PrevRouteOrder int32     `json:"prev_route_order"`
+	ClientName     string    `json:"client_name"`
+	PropertyLabel  string    `json:"property_label,omitempty"`
+	Address        string    `json:"address"`
+}
+
 // handleRainPush moves all remaining 'scheduled' jobs on from_date to to_date in one atomic
-// transaction, preserving original_anchor_date so recurring weekday anchors never drift.
+// transaction, persists a rain_push_batches record for 1-tap Undo, and preserves original_anchor_date
+// so recurring weekday anchors never drift.
 func (s *Server) handleRainPush(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
 	var req rainPushRequest
@@ -1017,7 +1027,7 @@ func (s *Server) handleRainPush(w http.ResponseWriter, r *http.Request) {
 	})
 
 	ip := ClientIP(r, s.cfg.TrustedProxies)
-	movedIDs := make([]uuid.UUID, 0, len(remaining))
+	snapshots := make([]rainPushSnapshot, 0, len(remaining))
 	for _, job := range remaining {
 		nextOrder += 10
 		if _, err := q.RescheduleJob(r.Context(), sqlc.RescheduleJobParams{
@@ -1029,7 +1039,17 @@ func (s *Server) handleRainPush(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal_error", "failed to move job")
 			return
 		}
-		movedIDs = append(movedIDs, job.ID)
+		lbl := ""
+		if job.PropertyLabel != nil {
+			lbl = *job.PropertyLabel
+		}
+		snapshots = append(snapshots, rainPushSnapshot{
+			JobID:          job.ID,
+			PrevRouteOrder: job.RouteOrder,
+			ClientName:     job.ClientName,
+			PropertyLabel:  lbl,
+			Address:        job.AddressLine1 + ", " + job.City + ", " + job.State,
+		})
 
 		if err := audit.Record(r.Context(), q, audit.Entry{
 			OrganizationID: p.OrganizationID,
@@ -1048,14 +1068,157 @@ func (s *Server) handleRainPush(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	snapBytes, _ := json.Marshal(snapshots)
+	batch, err := q.CreateRainPushBatch(r.Context(), sqlc.CreateRainPushBatchParams{
+		OrganizationID:  p.OrganizationID,
+		FromDate:        pgDate(fromDate),
+		ToDate:          pgDate(toDate),
+		Note:            note,
+		JobSnapshots:    snapBytes,
+		CreatedByUserID: p.UserID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to record rain push batch")
+		return
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit rain push")
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"moved_count": len(movedIDs),
+		"batch_id":    batch.ID,
+		"moved_count": len(snapshots),
 		"from_date":   fromDate.Format("2006-01-02"),
 		"to_date":     toDate.Format("2006-01-02"),
+		"houses":      snapshots,
+	})
+}
+
+func (s *Server) handleListActiveRainPushes(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	batches, err := s.queries.ListActiveRainPushBatches(r.Context(), p.OrganizationID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to load recent rain pushes")
+		return
+	}
+	type batchDTO struct {
+		ID        uuid.UUID          `json:"id"`
+		FromDate  string             `json:"from_date"`
+		ToDate    string             `json:"to_date"`
+		Note      string             `json:"note"`
+		Houses    []rainPushSnapshot `json:"houses"`
+		CreatedAt time.Time          `json:"created_at"`
+	}
+	out := make([]batchDTO, 0, len(batches))
+	for _, b := range batches {
+		var houses []rainPushSnapshot
+		_ = json.Unmarshal(b.JobSnapshots, &houses)
+		out = append(out, batchDTO{
+			ID:        b.ID,
+			FromDate:  b.FromDate.Time.Format("2006-01-02"),
+			ToDate:    b.ToDate.Time.Format("2006-01-02"),
+			Note:      b.Note,
+			Houses:    houses,
+			CreatedAt: b.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleRevertRainPush(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	batchID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid rain push batch id")
+		return
+	}
+
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	q := s.queries.WithTx(tx)
+
+	batch, err := q.GetRainPushBatchByID(r.Context(), sqlc.GetRainPushBatchByIDParams{
+		OrganizationID: p.OrganizationID,
+		ID:             batchID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "rain push batch not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to load rain push batch")
+		return
+	}
+	if batch.RevertedAt != nil {
+		writeError(w, http.StatusConflict, "already_reverted", "this rain push has already been reverted")
+		return
+	}
+
+	var snapshots []rainPushSnapshot
+	_ = json.Unmarshal(batch.JobSnapshots, &snapshots)
+
+	ip := ClientIP(r, s.cfg.TrustedProxies)
+	revertedCount := 0
+	for _, snap := range snapshots {
+		job, err := q.GetJobByID(r.Context(), sqlc.GetJobByIDParams{
+			OrganizationID: p.OrganizationID,
+			ID:             snap.JobID,
+		})
+		if err != nil {
+			continue
+		}
+		// Only revert jobs still scheduled (do not revert cuts already completed on the new day).
+		if job.Status != sqlc.JobStatusScheduled {
+			continue
+		}
+		if _, err := q.RescheduleJob(r.Context(), sqlc.RescheduleJobParams{
+			OrganizationID: p.OrganizationID,
+			ID:             job.ID,
+			ScheduledDate:  batch.FromDate,
+			RouteOrder:     snap.PrevRouteOrder,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to revert moved job")
+			return
+		}
+		revertedCount++
+
+		_ = audit.Record(r.Context(), q, audit.Entry{
+			OrganizationID: p.OrganizationID,
+			ActorUserID:    uuid.NullUUID{UUID: p.UserID, Valid: true},
+			ActorRole:      string(p.Role),
+			EntityType:     "job",
+			EntityID:       job.ID,
+			Action:         "route.rain_push_reverted",
+			Before:         map[string]any{"scheduled_date": job.ScheduledDate.Time.Format("2006-01-02")},
+			After:          map[string]any{"scheduled_date": batch.FromDate.Time.Format("2006-01-02")},
+			Note:           "Reverted rain push batch",
+			IPAddress:      ip,
+		})
+	}
+
+	if _, err := q.MarkRainPushBatchReverted(r.Context(), sqlc.MarkRainPushBatchRevertedParams{
+		OrganizationID:   p.OrganizationID,
+		ID:               batchID,
+		RevertedByUserID: uuid.NullUUID{UUID: p.UserID, Valid: true},
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to mark rain push reverted")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit rain push revert")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"reverted_count": revertedCount,
+		"from_date":      batch.FromDate.Time.Format("2006-01-02"),
+		"to_date":        batch.ToDate.Time.Format("2006-01-02"),
 	})
 }

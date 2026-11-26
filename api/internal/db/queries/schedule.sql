@@ -140,6 +140,7 @@ SELECT
     c.full_name AS client_name,
     c.phone AS client_phone,
     c.preferred_contact AS client_preferred_contact,
+    c.billing_notes AS client_billing_notes,
     p.label AS property_label,
     p.address_line1,
     p.address_line2,
@@ -153,10 +154,14 @@ SELECT
     p.hazard_notes,
     p.service_notes,
     s.title AS schedule_title,
-    s.recurrence_kind
+    s.recurrence_kind,
+    vb.paid_cents::BIGINT AS paid_cents,
+    vb.balance_due_cents::BIGINT AS balance_due_cents,
+    vb.payment_state::TEXT AS payment_state
 FROM jobs j
 JOIN clients c ON c.id = j.client_id AND c.organization_id = j.organization_id
 JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
+JOIN v_job_billing vb ON vb.job_id = j.id
 LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = j.organization_id
 WHERE j.organization_id = $1
   AND j.scheduled_date >= sqlc.arg(from_date)::DATE
@@ -233,11 +238,20 @@ FROM jobs
 WHERE organization_id = $1 AND scheduled_date = $2;
 
 -- name: ListScheduledJobsForDate :many
-SELECT * FROM jobs
-WHERE organization_id = $1
-  AND scheduled_date = $2
-  AND status = 'scheduled'
-ORDER BY route_order ASC, created_at ASC;
+SELECT
+    j.*,
+    c.full_name AS client_name,
+    p.label AS property_label,
+    p.address_line1,
+    p.city,
+    p.state
+FROM jobs j
+JOIN clients c ON c.id = j.client_id AND c.organization_id = j.organization_id
+JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
+WHERE j.organization_id = $1
+  AND j.scheduled_date = $2
+  AND j.status = 'scheduled'
+ORDER BY j.route_order ASC, j.created_at ASC;
 
 -- name: ListActivePropertiesByOrg :many
 SELECT

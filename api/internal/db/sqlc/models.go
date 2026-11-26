@@ -403,6 +403,22 @@ type IdempotencyKey struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
+type ImportResolutionItem struct {
+	ID                 uuid.UUID     `json:"id"`
+	OrganizationID     uuid.UUID     `json:"organization_id"`
+	SourceFilename     string        `json:"source_filename"`
+	RowNumber          int32         `json:"row_number"`
+	Status             string        `json:"status"`
+	RawRow             []byte        `json:"raw_row"`
+	ParsedDraft        []byte        `json:"parsed_draft"`
+	ErrorReasons       []string      `json:"error_reasons"`
+	ResolvedClientID   uuid.NullUUID `json:"resolved_client_id"`
+	ResolvedPropertyID uuid.NullUUID `json:"resolved_property_id"`
+	CreatedByUserID    uuid.UUID     `json:"created_by_user_id"`
+	ResolvedAt         *time.Time    `json:"resolved_at"`
+	CreatedAt          time.Time     `json:"created_at"`
+}
+
 type Job struct {
 	ID                 uuid.UUID     `json:"id"`
 	OrganizationID     uuid.UUID     `json:"organization_id"`
@@ -529,6 +545,19 @@ type Property struct {
 	Status            PropertyStatus `json:"status"`
 	CreatedAt         time.Time      `json:"created_at"`
 	UpdatedAt         time.Time      `json:"updated_at"`
+}
+
+type RainPushBatch struct {
+	ID               uuid.UUID     `json:"id"`
+	OrganizationID   uuid.UUID     `json:"organization_id"`
+	FromDate         pgtype.Date   `json:"from_date"`
+	ToDate           pgtype.Date   `json:"to_date"`
+	Note             string        `json:"note"`
+	JobSnapshots     []byte        `json:"job_snapshots"`
+	CreatedByUserID  uuid.UUID     `json:"created_by_user_id"`
+	RevertedAt       *time.Time    `json:"reverted_at"`
+	RevertedByUserID uuid.NullUUID `json:"reverted_by_user_id"`
+	CreatedAt        time.Time     `json:"created_at"`
 }
 
 type ServiceCatalog struct {

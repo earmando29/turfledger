@@ -411,6 +411,14 @@ func (s *Server) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Best-effort public-domain US Census lat/lng capture so on-demand "Near Me" works offline.
+	if req.Lat == nil || req.Lng == nil {
+		if lat, lng, ok := s.geocoder.resolveUSCoordinates(r.Context(), req.AddressLine1, req.City, req.State, req.PostalCode); ok {
+			req.Lat = lat
+			req.Lng = lng
+		}
+	}
+
 	tx, err := s.pool.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to start transaction")
@@ -496,6 +504,14 @@ func (s *Server) handleUpdateProperty(w http.ResponseWriter, r *http.Request) {
 	if valErr != "" {
 		writeError(w, http.StatusBadRequest, "validation_error", valErr)
 		return
+	}
+
+	// Best-effort public-domain US Census lat/lng capture so on-demand "Near Me" works offline.
+	if req.Lat == nil || req.Lng == nil {
+		if lat, lng, ok := s.geocoder.resolveUSCoordinates(r.Context(), req.AddressLine1, req.City, req.State, req.PostalCode); ok {
+			req.Lat = lat
+			req.Lng = lng
+		}
 	}
 
 	tx, err := s.pool.Begin(r.Context())

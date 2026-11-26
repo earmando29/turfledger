@@ -15,30 +15,65 @@ type Querier interface {
 	CountActiveAllocationsForJob(ctx context.Context, arg CountActiveAllocationsForJobParams) (int64, error)
 	CountClientsByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountNonDemoOrganizations(ctx context.Context) (int64, error)
+	CountPendingImportResolutions(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountSchedulesByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CreateAdHocJob(ctx context.Context, arg CreateAdHocJobParams) (Job, error)
 	CreateClient(ctx context.Context, arg CreateClientParams) (Client, error)
+	// ============================================================
+	// CSV IMPORT RESOLUTION QUEUE
+	// ============================================================
+	CreateImportResolutionItem(ctx context.Context, arg CreateImportResolutionItemParams) (ImportResolutionItem, error)
 	CreateJobLineItem(ctx context.Context, arg CreateJobLineItemParams) (JobLineItem, error)
 	CreateOrgMembership(ctx context.Context, arg CreateOrgMembershipParams) (OrgMembership, error)
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
+	// ============================================================
+	// CLIENT LEDGER, PAYMENTS & ALLOCATIONS (VOID-ONLY)
+	// ============================================================
+	CreatePayment(ctx context.Context, arg CreatePaymentParams) (Payment, error)
+	CreatePaymentAllocation(ctx context.Context, arg CreatePaymentAllocationParams) (PaymentAllocation, error)
 	CreateProperty(ctx context.Context, arg CreatePropertyParams) (Property, error)
+	// ============================================================
+	// RAIN PUSH BATCHES (PREVIEW & UNDO)
+	// ============================================================
+	CreateRainPushBatch(ctx context.Context, arg CreateRainPushBatchParams) (RainPushBatch, error)
 	CreateSchedule(ctx context.Context, arg CreateScheduleParams) (ServiceSchedule, error)
 	CreateServiceCatalogItem(ctx context.Context, arg CreateServiceCatalogItemParams) (ServiceCatalog, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeactivateServiceCatalogItem(ctx context.Context, arg DeactivateServiceCatalogItemParams) (ServiceCatalog, error)
+	// ============================================================
+	// JOB LINE ITEMS & TOTAL RECALCULATION
+	// ============================================================
+	DeleteJobLineItem(ctx context.Context, arg DeleteJobLineItemParams) (int64, error)
 	DeleteUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
+	DismissImportResolution(ctx context.Context, arg DismissImportResolutionParams) (ImportResolutionItem, error)
 	EnableUserTOTP(ctx context.Context, id uuid.UUID) error
+	ExportOrgCatalog(ctx context.Context, organizationID uuid.UUID) ([]ServiceCatalog, error)
+	// ============================================================
+	// PER-ORG BACKUP EXPORT QUERIES
+	// ============================================================
+	ExportOrgClients(ctx context.Context, organizationID uuid.UUID) ([]Client, error)
+	ExportOrgJobLineItems(ctx context.Context, organizationID uuid.UUID) ([]JobLineItem, error)
+	ExportOrgJobs(ctx context.Context, organizationID uuid.UUID) ([]Job, error)
+	ExportOrgPaymentAllocations(ctx context.Context, organizationID uuid.UUID) ([]PaymentAllocation, error)
+	ExportOrgPayments(ctx context.Context, organizationID uuid.UUID) ([]Payment, error)
+	ExportOrgProperties(ctx context.Context, organizationID uuid.UUID) ([]Property, error)
+	ExportOrgSchedules(ctx context.Context, organizationID uuid.UUID) ([]ServiceSchedule, error)
 	GetActiveSessionByTokenHash(ctx context.Context, tokenHash []byte) (GetActiveSessionByTokenHashRow, error)
 	GetClientByID(ctx context.Context, arg GetClientByIDParams) (Client, error)
+	GetImportResolutionByID(ctx context.Context, arg GetImportResolutionByIDParams) (ImportResolutionItem, error)
+	GetJobBillingByID(ctx context.Context, arg GetJobBillingByIDParams) (GetJobBillingByIDRow, error)
 	GetJobByID(ctx context.Context, arg GetJobByIDParams) (Job, error)
 	GetJobDetailByID(ctx context.Context, arg GetJobDetailByIDParams) (GetJobDetailByIDRow, error)
 	GetMaxRouteOrderForDate(ctx context.Context, arg GetMaxRouteOrderForDateParams) (int32, error)
+	GetOrgDashboardMetrics(ctx context.Context, arg GetOrgDashboardMetricsParams) (GetOrgDashboardMetricsRow, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (Organization, error)
+	GetPaymentByID(ctx context.Context, arg GetPaymentByIDParams) (Payment, error)
 	GetPrimaryMembershipByUser(ctx context.Context, userID uuid.UUID) (GetPrimaryMembershipByUserRow, error)
 	GetPropertyByID(ctx context.Context, arg GetPropertyByIDParams) (Property, error)
+	GetRainPushBatchByID(ctx context.Context, arg GetRainPushBatchByIDParams) (RainPushBatch, error)
 	GetScheduleByID(ctx context.Context, arg GetScheduleByIDParams) (ServiceSchedule, error)
 	GetServiceCatalogItemByID(ctx context.Context, arg GetServiceCatalogItemByIDParams) (ServiceCatalog, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
@@ -46,7 +81,12 @@ type Querier interface {
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) (AuditLog, error)
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
 	ListActivePropertiesByOrg(ctx context.Context, organizationID uuid.UUID) ([]ListActivePropertiesByOrgRow, error)
+	ListActiveRainPushBatches(ctx context.Context, organizationID uuid.UUID) ([]RainPushBatch, error)
 	ListActiveSchedulesForHorizon(ctx context.Context, organizationID uuid.UUID) ([]ListActiveSchedulesForHorizonRow, error)
+	ListClientBalances(ctx context.Context, organizationID uuid.UUID) ([]ListClientBalancesRow, error)
+	ListClientJobsWithBilling(ctx context.Context, arg ListClientJobsWithBillingParams) ([]ListClientJobsWithBillingRow, error)
+	ListClientPayments(ctx context.Context, arg ListClientPaymentsParams) ([]ListClientPaymentsRow, error)
+	ListClientUnpaidJobsFIFO(ctx context.Context, arg ListClientUnpaidJobsFIFOParams) ([]ListClientUnpaidJobsFIFORow, error)
 	// ============================================================
 	// CLIENTS
 	// ============================================================
@@ -54,12 +94,14 @@ type Querier interface {
 	ListEntityAuditLogs(ctx context.Context, arg ListEntityAuditLogsParams) ([]AuditLog, error)
 	ListJobLineItems(ctx context.Context, arg ListJobLineItemsParams) ([]JobLineItem, error)
 	ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRangeParams) ([]ListJobsByDateRangeRow, error)
+	ListPendingImportResolutions(ctx context.Context, organizationID uuid.UUID) ([]ImportResolutionItem, error)
 	// ============================================================
 	// PROPERTIES (MULTI-PROPERTY PER CLIENT)
 	// ============================================================
 	ListPropertiesByClient(ctx context.Context, arg ListPropertiesByClientParams) ([]Property, error)
 	ListRecentAuditLogs(ctx context.Context, arg ListRecentAuditLogsParams) ([]AuditLog, error)
-	ListScheduledJobsForDate(ctx context.Context, arg ListScheduledJobsForDateParams) ([]Job, error)
+	ListRecentOrgPayments(ctx context.Context, organizationID uuid.UUID) ([]ListRecentOrgPaymentsRow, error)
+	ListScheduledJobsForDate(ctx context.Context, arg ListScheduledJobsForDateParams) ([]ListScheduledJobsForDateRow, error)
 	// ============================================================
 	// SERVICE SCHEDULES (RECURRING RULES)
 	// ============================================================
@@ -68,6 +110,8 @@ type Querier interface {
 	// SERVICE CATALOG (ADD-ON PRESETS)
 	// ============================================================
 	ListServiceCatalog(ctx context.Context, arg ListServiceCatalogParams) ([]ServiceCatalog, error)
+	MarkImportResolutionResolved(ctx context.Context, arg MarkImportResolutionResolvedParams) (ImportResolutionItem, error)
+	MarkRainPushBatchReverted(ctx context.Context, arg MarkRainPushBatchRevertedParams) (RainPushBatch, error)
 	// ============================================================
 	// JOBS & ROUTE OPERATIONS
 	// ============================================================
@@ -81,9 +125,11 @@ type Querier interface {
 	UpdateClient(ctx context.Context, arg UpdateClientParams) (Client, error)
 	UpdateJobRouteOrder(ctx context.Context, arg UpdateJobRouteOrderParams) error
 	UpdateJobStatus(ctx context.Context, arg UpdateJobStatusParams) (Job, error)
+	UpdateJobTotals(ctx context.Context, arg UpdateJobTotalsParams) (Job, error)
 	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)
 	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (ServiceSchedule, error)
 	UpdateServiceCatalogItem(ctx context.Context, arg UpdateServiceCatalogItemParams) (ServiceCatalog, error)
+	VoidPayment(ctx context.Context, arg VoidPaymentParams) (Payment, error)
 }
 
 var _ Querier = (*Queries)(nil)

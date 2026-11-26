@@ -1,12 +1,13 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, type ChangeEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CalendarDays,
-  CheckCircle2,
   ClipboardList,
+  Download,
   LogOut,
   Shield,
   Sprout,
+  Upload,
   Users,
   Wallet,
   Wifi,
@@ -16,16 +17,19 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { LanguageToggle, useI18n } from '../lib/i18n';
 import { ClientsView } from './ClientsView';
+import { LedgerView } from './LedgerView';
 import { ScheduleView, TodayRouteView } from './RouteView';
 
 type Tab = 'today' | 'schedule' | 'clients' | 'ledger';
 
 export function AppShell() {
+  const qc = useQueryClient();
   const { session, logout, refresh } = useAuth();
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>('today');
   const [showSecurity, setShowSecurity] = useState(false);
   const [isOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
 
   // TOTP enrollment state
   const [setupData, setSetupData] = useState<{ secret: string; otpauth_url: string } | null>(null);
@@ -73,6 +77,24 @@ export function AppShell() {
       await refresh();
     } catch (err) {
       setSecMsg(err instanceof Error ? err.message : t('common.errorGeneric'));
+    }
+  }
+
+  async function handleBackupUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupStatus(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await api.backupImport(parsed);
+      setBackupStatus(
+        `${t('backup.restoredMsg')} (${res.restored_clients} clients, ${res.restored_properties} properties, ${res.restored_jobs} jobs, ${res.restored_payments} payments)`,
+      );
+      void qc.invalidateQueries();
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : t('common.errorGeneric'));
     }
   }
 
@@ -254,6 +276,35 @@ export function AppShell() {
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+              <h3 className="text-base font-bold">{t('backup.title')}</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">{t('backup.desc')}</p>
+              {backupStatus && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-950">
+                  {backupStatus}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={api.backupExportUrl}
+                  className="h-11 px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold inline-flex items-center gap-2"
+                >
+                  <Download className="h-4 w-4" />
+                  {t('backup.exportBtn')}
+                </a>
+                <label className="h-11 px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer">
+                  <Upload className="h-4 w-4" />
+                  {t('backup.importBtn')}
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={(e) => void handleBackupUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
               <h3 className="text-base font-bold">{t('sec.auditTitle')}</h3>
               {auditQuery.isLoading ? (
                 <p className="text-sm text-slate-500">{t('sec.auditLoading')}</p>
@@ -287,14 +338,7 @@ export function AppShell() {
         ) : tab === 'clients' ? (
           <ClientsView />
         ) : (
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-900">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t('placeholder.badge')}
-            </div>
-            <h2 className="text-xl font-bold">{t('placeholder.ledgerTitle')}</h2>
-            <p className="text-sm text-slate-600 leading-relaxed">{t('placeholder.ledgerBody')}</p>
-          </section>
+          <LedgerView />
         )}
       </main>
 

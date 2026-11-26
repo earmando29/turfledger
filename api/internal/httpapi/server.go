@@ -111,9 +111,30 @@ func (s *Server) routes() {
 				owner.Get("/jobs/{id}", s.handleGetJob)
 				owner.Post("/jobs/{id}/status", s.handleUpdateJobStatus)
 				owner.Post("/jobs/{id}/reschedule", s.handleRescheduleJob)
+				owner.Post("/jobs/{id}/line-items", s.handleAddJobLineItem)
+				owner.Delete("/jobs/{id}/line-items/{itemId}", s.handleDeleteJobLineItem)
 
 				owner.Post("/routes/reorder", s.handleReorderRoute)
 				owner.Post("/routes/rain-push", s.handleRainPush)
+				owner.Get("/routes/rain-pushes", s.handleListActiveRainPushes)
+				owner.Post("/routes/rain-push/{id}/revert", s.handleRevertRainPush)
+
+				// Client Ledger & Void-Only Payments
+				owner.Get("/ledger/dashboard", s.handleLedgerDashboard)
+				owner.Get("/clients/{id}/ledger", s.handleGetClientLedger)
+				owner.Post("/payments", s.handleRecordPayment)
+				owner.Post("/payments/{id}/void", s.handleVoidPayment)
+
+				// CSV Bulk Import & Resolution Queue
+				owner.Get("/import/csv/template", s.handleCSVTemplate)
+				owner.Post("/import/csv", s.handleCSVImport)
+				owner.Get("/import/resolutions", s.handleListImportResolutions)
+				owner.Post("/import/resolutions/{id}/resolve", s.handleResolveImportItem)
+				owner.Post("/import/resolutions/{id}/dismiss", s.handleDismissImportItem)
+
+				// Per-Org Versioned JSON Backup & Restore
+				owner.Get("/backup/export", s.handleBackupExport)
+				owner.Post("/backup/import", s.handleBackupImport)
 
 				// Service Catalog (add-on presets)
 				owner.Get("/catalog", s.handleListCatalog)
