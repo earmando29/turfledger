@@ -396,6 +396,17 @@ export const BILLING_NOTE_PRESETS = [
   'Net 30 — commercial / HOA billing',
 ] as const;
 
+function serverUnavailableMessage(): string {
+  const isSpanish =
+    typeof window !== 'undefined' &&
+    (window.localStorage.getItem('turfledger_locale') === 'es' ||
+      (!window.localStorage.getItem('turfledger_locale') &&
+        navigator.language.toLowerCase().startsWith('es')));
+  return isSpanish
+    ? 'No se puede conectar con el servidor de TurfLedger en este momento. Revisa tu conexión o contacta a Armando.'
+    : 'Unable to reach the TurfLedger server right now. Check your connection or contact Armando.';
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set('X-Requested-With', 'TurfLedger');
@@ -403,20 +414,38 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(serverUnavailableMessage(), 0, 'server_unreachable');
+  }
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: Record<string, unknown> | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (res.status >= 502 && res.status <= 504) {
+        throw new ApiError(serverUnavailableMessage(), res.status, 'server_unreachable');
+      }
+      throw new ApiError(serverUnavailableMessage(), res.status, 'invalid_response');
+    }
+  }
 
   if (!res.ok) {
+    if (res.status >= 502 && res.status <= 504) {
+      throw new ApiError(serverUnavailableMessage(), res.status, 'server_unreachable');
+    }
     throw new ApiError(
-      data?.error || `Request failed (${res.status})`,
+      (typeof data?.error === 'string' && data.error) || `Request failed (${res.status})`,
       res.status,
-      data?.code,
+      typeof data?.code === 'string' ? data.code : undefined,
     );
   }
   return data as T;
@@ -449,6 +478,11 @@ export const api = {
   logout: () =>
     request<{ ok: boolean }>('/api/v1/auth/logout', {
       method: 'POST',
+    }),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<{ ok: boolean }>('/api/v1/auth/password', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   totpSetup: () =>
     request<{ secret: string; otpauth_url: string }>('/api/v1/auth/totp/setup', {

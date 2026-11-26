@@ -131,6 +131,7 @@ type Querier interface {
 	UpdatePropertyCoords(ctx context.Context, arg UpdatePropertyCoordsParams) error
 	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (ServiceSchedule, error)
 	UpdateServiceCatalogItem(ctx context.Context, arg UpdateServiceCatalogItemParams) (ServiceCatalog, error)
+	UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error
 	VoidPayment(ctx context.Context, arg VoidPaymentParams) (Payment, error)
 }
 

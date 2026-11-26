@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { ShieldCheck, Sprout, Sparkles, Lock, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Sprout, Sparkles, Lock, ArrowRight, WifiOff, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { LanguageToggle, useI18n } from '../lib/i18n';
 
 export function LoginPage() {
-  const { status, setSession } = useAuth();
+  const { status, setSession, serverUnreachable, retryConnection } = useAuth();
   const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'bootstrap'>(
     status?.needs_bootstrap ? 'bootstrap' : 'login',
@@ -107,6 +107,26 @@ export function LoginPage() {
               </button>
             )}
           </div>
+
+          {serverUnreachable && (
+            <div className="mb-4 rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-3 text-sm text-amber-950 space-y-2">
+              <div className="flex items-start gap-2">
+                <WifiOff className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold">{t('auth.serverOfflineTitle')}</div>
+                  <div className="text-xs text-amber-900 mt-0.5">{t('auth.serverOfflineBody')}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void retryConnection()}
+                className="h-8 px-3 rounded-lg bg-amber-200/80 hover:bg-amber-200 text-amber-950 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {t('auth.retryConnection')}
+              </button>
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-sm text-red-800">
@@ -220,6 +240,12 @@ export function LoginPage() {
                     ? t('auth.verifySignInBtn')
                     : t('auth.signInBtn')}
             </button>
+
+            {!isBootstrap && !needsTotp && (
+              <p className="text-center text-xs text-slate-500 pt-1">
+                {t('auth.forgotPasswordHint')}
+              </p>
+            )}
           </form>
 
           {status?.demo_enabled && (

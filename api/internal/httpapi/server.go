@@ -79,6 +79,7 @@ func (s *Server) routes() {
 
 			priv.Get("/auth/me", s.handleMe)
 			priv.Post("/auth/logout", s.handleLogout)
+			priv.Post("/auth/password", s.handleChangePassword)
 			priv.Post("/auth/totp/setup", s.handleTOTPSetup)
 			priv.Post("/auth/totp/confirm", s.handleTOTPConfirm)
 			priv.Post("/auth/totp/disable", s.handleTOTPDisable)

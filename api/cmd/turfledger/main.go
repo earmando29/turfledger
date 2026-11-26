@@ -3,23 +3,35 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/peanutdevs/turfledger/api/internal/audit"
 	"github.com/peanutdevs/turfledger/api/internal/config"
+	"github.com/peanutdevs/turfledger/api/internal/crypto"
 	"github.com/peanutdevs/turfledger/api/internal/db"
+	"github.com/peanutdevs/turfledger/api/internal/db/sqlc"
 	"github.com/peanutdevs/turfledger/api/internal/httpapi"
 	"github.com/peanutdevs/turfledger/api/internal/storage"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		os.Exit(runHealthcheck())
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "healthcheck":
+			os.Exit(runHealthcheck())
+		case "reset-password":
+			os.Exit(runResetPassword(os.Args[2:]))
+		}
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -113,5 +125,91 @@ func runHealthcheck() int {
 		fmt.Fprintf(os.Stderr, "healthcheck returned %d\n", resp.StatusCode)
 		return 1
 	}
+	return 0
+}
+
+// runResetPassword resets a user's password via CLI (safe for local dev or Docker exec on Proxmox),
+// hashes it with Argon2id, revokes all active sessions, and writes an immutable audit entry.
+func runResetPassword(args []string) int {
+	fs := flag.NewFlagSet("reset-password", flag.ContinueOnError)
+	email := fs.String("email", "", "Account email address to reset")
+	password := fs.String("password", "", "New password (minimum 8 characters)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cleanEmail := strings.TrimSpace(*email)
+	if cleanEmail == "" || len(*password) < 8 {
+		fmt.Fprintln(os.Stderr, "Usage: turfledger reset-password --email <email> --password <min-8-chars>")
+		return 2
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		return 1
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to connect to PostgreSQL: %v\n", err)
+		return 1
+	}
+	defer pool.Close()
+
+	q := sqlc.New(pool)
+	user, err := q.GetUserByEmail(ctx, cleanEmail)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			fmt.Fprintf(os.Stderr, "no account found with email %q\n", cleanEmail)
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "failed to look up user: %v\n", err)
+		return 1
+	}
+
+	hash, err := crypto.HashPassword(*password)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to hash password: %v\n", err)
+		return 1
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to start transaction: %v\n", err)
+		return 1
+	}
+	defer tx.Rollback(ctx)
+	tq := q.WithTx(tx)
+
+	if err := tq.UpdateUserPasswordHash(ctx, sqlc.UpdateUserPasswordHashParams{
+		ID:           user.ID,
+		PasswordHash: hash,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to update password: %v\n", err)
+		return 1
+	}
+	if err := tq.RevokeAllUserSessions(ctx, user.ID); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to revoke sessions: %v\n", err)
+		return 1
+	}
+	if mem, mErr := tq.GetPrimaryMembershipByUser(ctx, user.ID); mErr == nil {
+		_ = audit.Record(ctx, tq, audit.Entry{
+			OrganizationID: mem.OrganizationID,
+			ActorUserID:    uuid.NullUUID{UUID: user.ID, Valid: true},
+			ActorRole:      "system_cli",
+			EntityType:     "user",
+			EntityID:       user.ID,
+			Action:         "user.password_reset_cli",
+			After:          map[string]any{"email": user.Email, "sessions_revoked": true},
+		})
+	}
+	if err := tx.Commit(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to commit password reset: %v\n", err)
+		return 1
+	}
+	fmt.Printf("Password updated and active sessions revoked for %s\n", user.Email)
 	return 0
 }

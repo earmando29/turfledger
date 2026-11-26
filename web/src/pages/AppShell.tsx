@@ -69,11 +69,14 @@ export function AppShell() {
     }
   }
 
-  // TOTP enrollment state
+  // TOTP enrollment & password change state
   const [setupData, setSetupData] = useState<{ secret: string; otpauth_url: string } | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [secMsg, setSecMsg] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [changingPass, setChangingPass] = useState(false);
 
   const auditQuery = useQuery({
     queryKey: ['audit-logs'],
@@ -115,6 +118,24 @@ export function AppShell() {
       await refresh();
     } catch (err) {
       setSecMsg(err instanceof Error ? err.message : t('common.errorGeneric'));
+    }
+  }
+
+  async function handleChangePassword() {
+    setSecMsg(null);
+    setChangingPass(true);
+    try {
+      await api.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setSecMsg(t('sec.passwordUpdatedMsg'));
+    } catch (err) {
+      setSecMsg(err instanceof Error ? err.message : t('common.errorGeneric'));
+    } finally {
+      setChangingPass(false);
     }
   }
 
@@ -311,6 +332,39 @@ export function AppShell() {
                   </div>
                 )}
               </div>
+
+              {!session.organization.is_demo && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+                  <div className="font-semibold text-sm">{t('sec.changePassHeading')}</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder={t('sec.currentPassword')}
+                      autoComplete="current-password"
+                      className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                    />
+                    <input
+                      type="password"
+                      minLength={8}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder={t('sec.newPassword')}
+                      autoComplete="new-password"
+                      className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={changingPass || !currentPassword || newPassword.length < 8}
+                    onClick={() => void handleChangePassword()}
+                    className="h-10 px-4 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold disabled:opacity-50"
+                  >
+                    {changingPass ? t('common.saving') : t('sec.updatePasswordBtn')}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">

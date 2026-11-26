@@ -6,6 +6,8 @@ interface AuthContextValue {
   session: AuthSession | null;
   status: AuthStatus | undefined;
   loading: boolean;
+  serverUnreachable: boolean;
+  retryConnection: () => Promise<void>;
   setSession: (s: AuthSession | null) => void;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
@@ -56,12 +58,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const serverUnreachable =
+    (statusQuery.error instanceof ApiError && statusQuery.error.code === 'server_unreachable') ||
+    (meQuery.error instanceof ApiError && meQuery.error.code === 'server_unreachable');
+
+  const retryConnection = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['auth-status'] }),
+      qc.invalidateQueries({ queryKey: ['auth-me'] }),
+    ]);
+  };
+
   return (
     <AuthContext.Provider
       value={{
         session: meQuery.data ?? null,
         status: statusQuery.data,
         loading: meQuery.isLoading || statusQuery.isLoading,
+        serverUnreachable,
+        retryConnection,
         setSession,
         refresh,
         logout,

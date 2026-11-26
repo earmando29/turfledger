@@ -44,6 +44,11 @@ const en = {
   'auth.demoBtn': 'Explore Live Portfolio Demo',
   'auth.demoSubtext': '1-click isolated sandbox · resets automatically every night',
   'auth.footerBadge': 'Self-hosted · Argon2id + Optional TOTP 2FA · Immutable Audit Trail',
+  'auth.serverOfflineTitle': 'Server unreachable',
+  'auth.serverOfflineBody':
+    'Unable to reach the TurfLedger server right now. Check your connection or contact Armando.',
+  'auth.retryConnection': 'Retry connection',
+  'auth.forgotPasswordHint': 'Forgot your password? Contact Armando to reset your account.',
 
   // App Shell & Navigation
   'shell.demoBanner': 'Portfolio Demo Sandbox — isolated tenant · resets automatically daily at 03:00 UTC',
@@ -72,6 +77,11 @@ const en = {
   'sec.disable': 'Disable',
   'sec.disabledMsg': 'Two-factor authentication disabled.',
   'sec.recoveryTitle': 'Save these single-use recovery codes now (shown once):',
+  'sec.changePassHeading': 'Change Password',
+  'sec.currentPassword': 'Current password',
+  'sec.newPassword': 'New password (min 8 chars)',
+  'sec.updatePasswordBtn': 'Update Password',
+  'sec.passwordUpdatedMsg': 'Password updated successfully.',
   'sec.auditTitle': 'Immutable Audit Trail (Recent 50)',
   'sec.auditLoading': 'Loading audit trail…',
   'sec.auditEmpty': 'No audit entries recorded yet.',
@@ -414,6 +424,11 @@ const es: Record<TranslationKey, string> = {
   'auth.demoBtn': 'Probar demo en vivo',
   'auth.demoSubtext': 'Entorno aislado en 1 clic · se reinicia automáticamente cada noche',
   'auth.footerBadge': 'Auto-hospedado · Argon2id + 2FA TOTP opcional · Registro inmutable',
+  'auth.serverOfflineTitle': 'Servidor sin conexión',
+  'auth.serverOfflineBody':
+    'No se puede conectar con el servidor de TurfLedger en este momento. Revisa tu conexión o contacta a Armando.',
+  'auth.retryConnection': 'Reintentar conexión',
+  'auth.forgotPasswordHint': '¿Olvidaste tu contraseña? Contacta a Armando para restablecer tu cuenta.',
 
   // App Shell & Navigation
   'shell.demoBanner': 'Demo en vivo — cuenta aislada · se reinicia diariamente a las 03:00 UTC',
@@ -442,6 +457,11 @@ const es: Record<TranslationKey, string> = {
   'sec.disable': 'Desactivar',
   'sec.disabledMsg': 'Autenticación en dos pasos desactivada.',
   'sec.recoveryTitle': 'Guarda estos códigos de recuperación ahora (solo se muestran una vez):',
+  'sec.changePassHeading': 'Cambiar contraseña',
+  'sec.currentPassword': 'Contraseña actual',
+  'sec.newPassword': 'Nueva contraseña (mín. 8 caracteres)',
+  'sec.updatePasswordBtn': 'Actualizar contraseña',
+  'sec.passwordUpdatedMsg': 'Contraseña actualizada correctamente.',
   'sec.auditTitle': 'Registro inmutable de auditoría (Últimos 50)',
   'sec.auditLoading': 'Cargando historial…',
   'sec.auditEmpty': 'Aún no hay registros de auditoría.',

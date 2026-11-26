@@ -400,6 +400,77 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	if p.OrgIsDemo {
+		writeError(w, http.StatusForbidden, "demo_restricted", "password changes are disabled in the demo sandbox")
+		return
+	}
+	var req changePasswordRequest
+	if err := decodeJSON(w, r, &req, 8*1024); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if len(req.NewPassword) < 8 {
+		writeError(w, http.StatusBadRequest, "validation_error", "new_password must be at least 8 characters")
+		return
+	}
+	user, err := s.queries.GetUserByID(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to load account")
+		return
+	}
+	ok, err := crypto.VerifyPassword(req.CurrentPassword, user.PasswordHash)
+	if err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "current password is incorrect")
+		return
+	}
+	hash, err := crypto.HashPassword(req.NewPassword)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to hash new password")
+		return
+	}
+
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	q := s.queries.WithTx(tx)
+
+	if err := q.UpdateUserPasswordHash(r.Context(), sqlc.UpdateUserPasswordHashParams{
+		ID:           p.UserID,
+		PasswordHash: hash,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to update password")
+		return
+	}
+	if err := audit.Record(r.Context(), q, audit.Entry{
+		OrganizationID: p.OrganizationID,
+		ActorUserID:    uuid.NullUUID{UUID: p.UserID, Valid: true},
+		ActorRole:      string(p.Role),
+		EntityType:     "user",
+		EntityID:       p.UserID,
+		Action:         "user.password_changed",
+		After:          map[string]bool{"password_changed": true},
+		IPAddress:      ClientIP(r, s.cfg.TrustedProxies),
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to record audit log")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit password change")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
 	if p.OrgIsDemo {
