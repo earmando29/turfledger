@@ -487,19 +487,50 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
     (b) => b.from_date === dateISO || b.to_date === dateISO || isToday,
   );
 
-  // One-shot battery-friendly proximity pull-to-top by house
-  function handleNearMeRefresh() {
+  // One-shot battery-friendly proximity pull-to-top by house.
+  // Automatically resolves & saves missing house GPS coordinates from their addresses on first tap!
+  async function handleNearMeRefresh() {
     setNearMeHint(null);
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setNearMeHint(t('route.noCoordsHint'));
+      setNearMeHint(t('route.locationDeniedHint'));
       return;
     }
-    const candidates = rawHouses.filter((h) => h.primary.lat != null && h.primary.lng != null);
-    if (candidates.length === 0) {
-      setNearMeHint(t('route.noCoordsHint'));
-      return;
-    }
+    if (rawHouses.length === 0) return;
+
     setLocatingNearest(true);
+
+    // 1. If any house on today's route is missing saved lat/lng, resolve from its address & persist once.
+    const resolvedMap: Record<string, { lat: number; lng: number }> = {};
+    const missingPropIds = rawHouses
+      .filter((h) => h.primary.lat == null || h.primary.lng == null)
+      .map((h) => h.propertyId);
+
+    if (missingPropIds.length > 0) {
+      try {
+        const backfill = await api.backfillPropertyCoords(missingPropIds);
+        Object.assign(resolvedMap, backfill.resolved);
+        if (backfill.resolved_count > 0) {
+          void qc.invalidateQueries({ queryKey: ['jobs'] });
+        }
+      } catch {
+        // Continue with any coordinates we already have
+      }
+    }
+
+    const candidates = rawHouses
+      .map((h) => {
+        const lat = h.primary.lat ?? resolvedMap[h.propertyId]?.lat ?? null;
+        const lng = h.primary.lng ?? resolvedMap[h.propertyId]?.lng ?? null;
+        return { house: h, lat, lng };
+      })
+      .filter((c): c is { house: HouseStopGroup; lat: number; lng: number } => c.lat != null && c.lng != null);
+
+    if (candidates.length === 0) {
+      setLocatingNearest(false);
+      setNearMeHint(t('route.noCoordsHint'));
+      return;
+    }
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const uLat = pos.coords.latitude;
@@ -508,13 +539,13 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
         let bestPropId: string | null = null;
         let bestDist = Infinity;
 
-        for (const h of candidates) {
-          const miles = haversineMiles(uLat, uLng, h.primary.lat!, h.primary.lng!);
-          distMap[h.propertyId] = miles;
-          const weight = h.scheduledJobs.length > 0 ? miles : miles + 1000;
+        for (const c of candidates) {
+          const miles = haversineMiles(uLat, uLng, c.lat, c.lng);
+          distMap[c.house.propertyId] = miles;
+          const weight = c.house.scheduledJobs.length > 0 ? miles : miles + 1000;
           if (weight < bestDist) {
             bestDist = weight;
-            bestPropId = h.propertyId;
+            bestPropId = c.house.propertyId;
           }
         }
         setDistancesByProp(distMap);
@@ -523,8 +554,9 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
       },
       () => {
         setLocatingNearest(false);
+        setNearMeHint(t('route.locationDeniedHint'));
       },
-      { enableHighAccuracy: true, maximumAge: 15_000, timeout: 8000 },
+      { enableHighAccuracy: true, maximumAge: 15_000, timeout: 10000 },
     );
   }
 

@@ -466,6 +466,55 @@ func (q *Queries) ListPropertiesByClient(ctx context.Context, arg ListProperties
 	return items, nil
 }
 
+const listPropertiesMissingCoords = `-- name: ListPropertiesMissingCoords :many
+SELECT id, address_line1, city, state, postal_code
+FROM properties
+WHERE organization_id = $1
+  AND status <> 'archived'
+  AND (lat IS NULL OR lng IS NULL)
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListPropertiesMissingCoordsParams struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	Limit          int32     `json:"limit"`
+}
+
+type ListPropertiesMissingCoordsRow struct {
+	ID           uuid.UUID `json:"id"`
+	AddressLine1 string    `json:"address_line1"`
+	City         string    `json:"city"`
+	State        string    `json:"state"`
+	PostalCode   string    `json:"postal_code"`
+}
+
+func (q *Queries) ListPropertiesMissingCoords(ctx context.Context, arg ListPropertiesMissingCoordsParams) ([]ListPropertiesMissingCoordsRow, error) {
+	rows, err := q.db.Query(ctx, listPropertiesMissingCoords, arg.OrganizationID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPropertiesMissingCoordsRow{}
+	for rows.Next() {
+		var i ListPropertiesMissingCoordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AddressLine1,
+			&i.City,
+			&i.State,
+			&i.PostalCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceCatalog = `-- name: ListServiceCatalog :many
 
 SELECT id, organization_id, name, default_price_cents, is_taxable, is_active, created_at FROM service_catalog
@@ -728,6 +777,31 @@ func (q *Queries) UpdateProperty(ctx context.Context, arg UpdatePropertyParams) 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const updatePropertyCoords = `-- name: UpdatePropertyCoords :exec
+UPDATE properties
+SET lat = $3,
+    lng = $4,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2
+`
+
+type UpdatePropertyCoordsParams struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	ID             uuid.UUID `json:"id"`
+	Lat            *float64  `json:"lat"`
+	Lng            *float64  `json:"lng"`
+}
+
+func (q *Queries) UpdatePropertyCoords(ctx context.Context, arg UpdatePropertyCoordsParams) error {
+	_, err := q.db.Exec(ctx, updatePropertyCoords,
+		arg.OrganizationID,
+		arg.ID,
+		arg.Lat,
+		arg.Lng,
+	)
+	return err
 }
 
 const updateServiceCatalogItem = `-- name: UpdateServiceCatalogItem :one

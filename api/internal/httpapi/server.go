@@ -142,8 +142,9 @@ func (s *Server) routes() {
 				owner.Patch("/catalog/{id}", s.handleUpdateCatalogItem)
 				owner.Delete("/catalog/{id}", s.handleDeactivateCatalogItem)
 
-				// Address autocomplete proxy (OSM Photon, zero paid API keys)
+				// Address autocomplete (ArcGIS US Suggest) & GPS coordinate backfill (US Census + OSM fallback)
 				owner.Get("/geocode/search", s.handleGeocodeSearch)
+				owner.Post("/geocode/backfill", s.handleBackfillPropertyCoords)
 			})
 		})
 	})

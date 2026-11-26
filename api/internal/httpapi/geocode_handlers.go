@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/peanutdevs/turfledger/api/internal/db/sqlc"
 )
 
 // AddressSuggestion is a normalized US street address suggestion for interactive autocomplete.
@@ -29,19 +32,23 @@ type geocodeCacheEntry struct {
 }
 
 type geocodeProxy struct {
-	suggestURL string
-	censusURL  string
-	client     *http.Client
-	mu         sync.Mutex
-	cache      map[string]geocodeCacheEntry
+	suggestURL   string
+	censusURL    string
+	nominatimURL string
+	client       *http.Client
+	censusClient *http.Client
+	mu           sync.Mutex
+	cache        map[string]geocodeCacheEntry
 }
 
 func newGeocodeProxy() *geocodeProxy {
 	return &geocodeProxy{
-		suggestURL: "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest",
-		censusURL:  "https://geocoding.geo.census.gov/geocoder/locations/address",
-		client:     &http.Client{Timeout: 5 * time.Second},
-		cache:      make(map[string]geocodeCacheEntry),
+		suggestURL:   "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest",
+		censusURL:    "https://geocoding.geo.census.gov/geocoder/locations/address",
+		nominatimURL: "https://nominatim.openstreetmap.org/search",
+		client:       &http.Client{Timeout: 6 * time.Second},
+		censusClient: &http.Client{Timeout: 15 * time.Second},
+		cache:        make(map[string]geocodeCacheEntry),
 	}
 }
 
@@ -57,28 +64,54 @@ type censusGeocodeResponse struct {
 	} `json:"result"`
 }
 
-// resolveUSCoordinates uses the free, US Government public-domain Census Geocoder so
-// property lat/lng can be legally persisted in PostgreSQL for offline on-demand "Near Me" sorting.
+type nominatimSearchItem struct {
+	Lat string `json:"lat"`
+	Lon string `json:"lon"`
+}
+
+// resolveUSCoordinates uses the free, US Government public-domain Census Geocoder (with
+// an OpenStreetMap Nominatim fallback for newer subdivisions) so property lat/lng can be
+// legally persisted in PostgreSQL for offline on-demand "Near Me" sorting.
 func (g *geocodeProxy) resolveUSCoordinates(ctx context.Context, line1, city, state, postal string) (lat, lng *float64, matched bool) {
-	if strings.TrimSpace(line1) == "" || strings.TrimSpace(city) == "" || strings.TrimSpace(state) == "" {
+	line1 = strings.TrimSpace(line1)
+	city = strings.TrimSpace(city)
+	state = normalizeState(state)
+	postal = strings.TrimSpace(postal)
+	if line1 == "" || city == "" || state == "" {
 		return nil, nil, false
 	}
+
+	// 1. Primary: US Government Census Geocoder (public domain, covers US street ranges)
+	if la, ln, ok := g.resolveViaCensus(ctx, line1, city, state, postal); ok {
+		return la, ln, true
+	}
+
+	// 2. Fallback: OpenStreetMap Nominatim (helps for brand-new subdivisions not yet in TIGER/Line)
+	if la, ln, ok := g.resolveViaNominatim(ctx, line1, city, state, postal); ok {
+		return la, ln, true
+	}
+
+	return nil, nil, false
+}
+
+func (g *geocodeProxy) resolveViaCensus(ctx context.Context, line1, city, state, postal string) (lat, lng *float64, matched bool) {
 	u, err := url.Parse(g.censusURL)
 	if err != nil {
 		return nil, nil, false
 	}
 	q := u.Query()
-	q.Set("street", strings.TrimSpace(line1))
-	q.Set("city", strings.TrimSpace(city))
-	q.Set("state", normalizeState(state))
-	if z := strings.TrimSpace(postal); z != "" {
-		q.Set("zip", z)
+	q.Set("street", line1)
+	q.Set("city", city)
+	q.Set("state", state)
+	if postal != "" {
+		q.Set("zip", postal)
 	}
 	q.Set("benchmark", "Public_AR_Current")
 	q.Set("format", "json")
 	u.RawQuery = q.Encode()
 
-	cCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	// Census Geocoder frequently takes 5-8s; allow up to 12s before falling back.
+	cCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cCtx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -86,7 +119,7 @@ func (g *geocodeProxy) resolveUSCoordinates(ctx context.Context, line1, city, st
 	}
 	req.Header.Set("User-Agent", "TurfLedger/1.0 (+https://turf.peanutdevs.com)")
 
-	resp, err := g.client.Do(req)
+	resp, err := g.censusClient.Do(req)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -104,6 +137,199 @@ func (g *geocodeProxy) resolveUSCoordinates(ctx context.Context, line1, city, st
 	coords := parsed.Result.AddressMatches[0].Coordinates
 	la, ln := coords.Y, coords.X
 	return &la, &ln, true
+}
+
+func (g *geocodeProxy) resolveViaNominatim(ctx context.Context, line1, city, state, postal string) (lat, lng *float64, matched bool) {
+	if g.nominatimURL == "" {
+		return nil, nil, false
+	}
+	u, err := url.Parse(g.nominatimURL)
+	if err != nil {
+		return nil, nil, false
+	}
+	q := u.Query()
+	addr := strings.TrimSpace(fmt.Sprintf("%s, %s, %s %s, USA", line1, city, state, postal))
+	q.Set("q", addr)
+	q.Set("countrycodes", "us")
+	q.Set("format", "json")
+	q.Set("limit", "1")
+	u.RawQuery = q.Encode()
+
+	nCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(nCtx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, nil, false
+	}
+	req.Header.Set("User-Agent", "TurfLedger/1.0 (+https://turf.peanutdevs.com)")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := g.censusClient.Do(req)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, false
+	}
+	var items []nominatimSearchItem
+	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil || len(items) == 0 {
+		return nil, nil, false
+	}
+	la, err1 := strconv.ParseFloat(items[0].Lat, 64)
+	ln, err2 := strconv.ParseFloat(items[0].Lon, 64)
+	if err1 != nil || err2 != nil {
+		return nil, nil, false
+	}
+	return &la, &ln, true
+}
+
+// geocodePropertyAsync resolves and persists a property's GPS coordinates in the background
+// so creating or updating a property never blocks the user for 5-7 seconds waiting on Census.
+func (s *Server) geocodePropertyAsync(orgID, propID uuid.UUID, line1, city, state, postal string) {
+	if s.cfg.Env == "test" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		lat, lng, ok := s.geocoder.resolveUSCoordinates(ctx, line1, city, state, postal)
+		if !ok || lat == nil || lng == nil {
+			s.logger.Debug("background property geocode found no match",
+				slog.String("property_id", propID.String()),
+				slog.String("address", line1+", "+city+", "+state))
+			return
+		}
+		if err := s.queries.UpdatePropertyCoords(ctx, sqlc.UpdatePropertyCoordsParams{
+			OrganizationID: orgID,
+			ID:             propID,
+			Lat:            lat,
+			Lng:            lng,
+		}); err != nil {
+			s.logger.Warn("failed to save background geocoded coords", slog.Any("err", err))
+		}
+	}()
+}
+
+type backfillCoordsRequest struct {
+	PropertyIDs []string `json:"property_ids"`
+}
+
+type coordPair struct {
+	Lat float64 `json:"lat"`
+	Lng float64 `json:"lng"`
+}
+
+// handleBackfillPropertyCoords resolves missing lat/lng coordinates for specific properties
+// (e.g., today's stops when the user clicks "Near Me") or up to 20 un-geocoded properties in the org.
+func (s *Server) handleBackfillPropertyCoords(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	var req backfillCoordsRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(w, r, &req, 32*1024); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+			return
+		}
+	}
+
+	type targetProp struct {
+		ID           uuid.UUID
+		AddressLine1 string
+		City         string
+		State        string
+		PostalCode   string
+	}
+	var targets []targetProp
+
+	if len(req.PropertyIDs) > 0 {
+		seen := make(map[uuid.UUID]struct{}, len(req.PropertyIDs))
+		for _, raw := range req.PropertyIDs {
+			if len(targets) >= 20 {
+				break
+			}
+			id, err := uuid.Parse(strings.TrimSpace(raw))
+			if err != nil {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			prop, err := s.queries.GetPropertyByID(r.Context(), sqlc.GetPropertyByIDParams{
+				OrganizationID: p.OrganizationID,
+				ID:             id,
+			})
+			if err != nil {
+				continue
+			}
+			if prop.Lat != nil && prop.Lng != nil {
+				continue
+			}
+			targets = append(targets, targetProp{
+				ID:           prop.ID,
+				AddressLine1: prop.AddressLine1,
+				City:         prop.City,
+				State:        prop.State,
+				PostalCode:   prop.PostalCode,
+			})
+		}
+	} else {
+		rows, err := s.queries.ListPropertiesMissingCoords(r.Context(), sqlc.ListPropertiesMissingCoordsParams{
+			OrganizationID: p.OrganizationID,
+			Limit:          20,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to load properties")
+			return
+		}
+		for _, row := range rows {
+			targets = append(targets, targetProp{
+				ID:           row.ID,
+				AddressLine1: row.AddressLine1,
+				City:         row.City,
+				State:        row.State,
+				PostalCode:   row.PostalCode,
+			})
+		}
+	}
+
+	resolved := make(map[string]coordPair)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+
+	for _, t := range targets {
+		wg.Add(1)
+		go func(tp targetProp) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			lat, lng, ok := s.geocoder.resolveUSCoordinates(r.Context(), tp.AddressLine1, tp.City, tp.State, tp.PostalCode)
+			if !ok || lat == nil || lng == nil {
+				return
+			}
+			if err := s.queries.UpdatePropertyCoords(r.Context(), sqlc.UpdatePropertyCoordsParams{
+				OrganizationID: p.OrganizationID,
+				ID:             tp.ID,
+				Lat:            lat,
+				Lng:            lng,
+			}); err != nil {
+				s.logger.Warn("backfill coord update failed", slog.Any("err", err))
+				return
+			}
+			mu.Lock()
+			resolved[tp.ID.String()] = coordPair{Lat: *lat, Lng: *lng}
+			mu.Unlock()
+		}(t)
+	}
+	wg.Wait()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"resolved":       resolved,
+		"resolved_count": len(resolved),
+		"attempted":      len(targets),
+	})
 }
 
 type arcgisSuggestResponse struct {

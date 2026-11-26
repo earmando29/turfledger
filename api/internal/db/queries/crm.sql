@@ -129,6 +129,22 @@ SET status = $3,
 WHERE organization_id = $1 AND id = $2
 RETURNING *;
 
+-- name: ListPropertiesMissingCoords :many
+SELECT id, address_line1, city, state, postal_code
+FROM properties
+WHERE organization_id = $1
+  AND status <> 'archived'
+  AND (lat IS NULL OR lng IS NULL)
+ORDER BY created_at DESC
+LIMIT $2;
+
+-- name: UpdatePropertyCoords :exec
+UPDATE properties
+SET lat = $3,
+    lng = $4,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2;
+
 -- ============================================================
 -- SERVICE CATALOG (ADD-ON PRESETS)
 -- ============================================================

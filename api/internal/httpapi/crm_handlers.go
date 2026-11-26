@@ -411,14 +411,6 @@ func (s *Server) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Best-effort public-domain US Census lat/lng capture so on-demand "Near Me" works offline.
-	if req.Lat == nil || req.Lng == nil {
-		if lat, lng, ok := s.geocoder.resolveUSCoordinates(r.Context(), req.AddressLine1, req.City, req.State, req.PostalCode); ok {
-			req.Lat = lat
-			req.Lng = lng
-		}
-	}
-
 	tx, err := s.pool.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to start transaction")
@@ -484,6 +476,9 @@ func (s *Server) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit property")
 		return
 	}
+	if prop.Lat == nil || prop.Lng == nil {
+		s.geocodePropertyAsync(p.OrganizationID, prop.ID, prop.AddressLine1, prop.City, prop.State, prop.PostalCode)
+	}
 	writeJSON(w, http.StatusCreated, prop)
 }
 
@@ -504,14 +499,6 @@ func (s *Server) handleUpdateProperty(w http.ResponseWriter, r *http.Request) {
 	if valErr != "" {
 		writeError(w, http.StatusBadRequest, "validation_error", valErr)
 		return
-	}
-
-	// Best-effort public-domain US Census lat/lng capture so on-demand "Near Me" works offline.
-	if req.Lat == nil || req.Lng == nil {
-		if lat, lng, ok := s.geocoder.resolveUSCoordinates(r.Context(), req.AddressLine1, req.City, req.State, req.PostalCode); ok {
-			req.Lat = lat
-			req.Lng = lng
-		}
 	}
 
 	tx, err := s.pool.Begin(r.Context())
@@ -536,6 +523,14 @@ func (s *Server) handleUpdateProperty(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DefaultRouteOrder == nil {
 		routeOrder = before.DefaultRouteOrder
+	}
+	addressChanged := !strings.EqualFold(before.AddressLine1, req.AddressLine1) ||
+		!strings.EqualFold(before.City, req.City) ||
+		!strings.EqualFold(before.State, req.State) ||
+		!strings.EqualFold(before.PostalCode, req.PostalCode)
+	if (req.Lat == nil || req.Lng == nil) && !addressChanged && before.Lat != nil && before.Lng != nil {
+		req.Lat = before.Lat
+		req.Lng = before.Lng
 	}
 
 	updated, err := q.UpdateProperty(r.Context(), sqlc.UpdatePropertyParams{
@@ -582,6 +577,9 @@ func (s *Server) handleUpdateProperty(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit property")
 		return
+	}
+	if updated.Lat == nil || updated.Lng == nil {
+		s.geocodePropertyAsync(p.OrganizationID, updated.ID, updated.AddressLine1, updated.City, updated.State, updated.PostalCode)
 	}
 	writeJSON(w, http.StatusOK, updated)
 }

@@ -537,6 +537,15 @@ export const api = {
     }
     return request<{ items: AddressSuggestion[] }>(`/api/v1/geocode/search?${params.toString()}`);
   },
+  backfillPropertyCoords: (property_ids?: string[]) =>
+    request<{
+      resolved: Record<string, { lat: number; lng: number }>;
+      resolved_count: number;
+      attempted: number;
+    }>('/api/v1/geocode/backfill', {
+      method: 'POST',
+      body: JSON.stringify({ property_ids: property_ids ?? [] }),
+    }),
 
   // Schedules, Jobs & Today's Route
   listActiveProperties: () =>
