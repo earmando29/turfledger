@@ -34,7 +34,7 @@ services:
 
   app:
     # Release-only deployment: built & pushed by GitHub Actions to GHCR (never build on server)
-    # Pin a release tag in .env: TURFLEDGER_VERSION=v0.1.0
+    # Pin a release tag in .env: TURFLEDGER_VERSION=v1.0.0
     image: ghcr.io/earmando29/turfledger:${TURFLEDGER_VERSION:-latest}
     pull_policy: always
     container_name: turfledger-app

@@ -1,4 +1,10 @@
 import { executeOrQueueMutation } from './outbox';
+import {
+  getApiBaseUrl,
+  getNativeBearerToken,
+  isNativeCapacitor,
+  setNativeBearerToken,
+} from './platform';
 
 export class ApiError extends Error {
   status: number;
@@ -33,6 +39,7 @@ export interface AuthSession {
     is_demo: boolean;
   };
   role: 'owner' | 'admin' | 'crew' | 'client';
+  session_token?: string;
 }
 
 export interface AuditLogItem {
@@ -460,13 +467,20 @@ function serverUnavailableMessage(): string {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set('X-Requested-With', 'TurfLedger');
+  if (isNativeCapacitor()) {
+    headers.set('X-Client-Platform', 'capacitor');
+    const bearer = getNativeBearerToken();
+    if (bearer && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${bearer}`);
+    }
+  }
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
       ...init,
       headers,
       credentials: 'include',
@@ -504,31 +518,45 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   authStatus: () => request<AuthStatus>('/api/v1/auth/status'),
   me: () => request<AuthSession>('/api/v1/auth/me'),
-  bootstrap: (body: {
+  bootstrap: async (body: {
     business_name: string;
     full_name: string;
     email: string;
     password: string;
     phone?: string;
     timezone?: string;
-  }) =>
-    request<AuthSession>('/api/v1/auth/bootstrap', {
+  }) => {
+    const s = await request<AuthSession>('/api/v1/auth/bootstrap', {
       method: 'POST',
       body: JSON.stringify(body),
-    }),
-  login: (body: { email: string; password: string; totp_code?: string }) =>
-    request<AuthSession>('/api/v1/auth/login', {
+    });
+    if (s.session_token) setNativeBearerToken(s.session_token);
+    return s;
+  },
+  login: async (body: { email: string; password: string; totp_code?: string }) => {
+    const s = await request<AuthSession>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify(body),
-    }),
-  demoLogin: () =>
-    request<AuthSession>('/api/v1/auth/demo', {
+    });
+    if (s.session_token) setNativeBearerToken(s.session_token);
+    return s;
+  },
+  demoLogin: async () => {
+    const s = await request<AuthSession>('/api/v1/auth/demo', {
       method: 'POST',
-    }),
-  logout: () =>
-    request<{ ok: boolean }>('/api/v1/auth/logout', {
-      method: 'POST',
-    }),
+    });
+    if (s.session_token) setNativeBearerToken(s.session_token);
+    return s;
+  },
+  logout: async () => {
+    try {
+      return await request<{ ok: boolean }>('/api/v1/auth/logout', {
+        method: 'POST',
+      });
+    } finally {
+      setNativeBearerToken(null);
+    }
+  },
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ ok: boolean }>('/api/v1/auth/password', {
       method: 'POST',

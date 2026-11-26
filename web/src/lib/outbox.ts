@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from './api';
+import { getApiBaseUrl, getNativeBearerToken, isNativeCapacitor } from './platform';
 
 export interface OutboxMutation {
   id: string;
@@ -114,13 +115,19 @@ async function deleteOutboxItem(id: string): Promise<void> {
 }
 
 async function sendWithIdempotency(item: OutboxMutation): Promise<Response> {
-  return fetch(item.path, {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'TurfLedger',
+    'X-Idempotency-Key': item.idempotencyKey,
+  };
+  if (isNativeCapacitor()) {
+    headers['X-Client-Platform'] = 'capacitor';
+    const bearer = getNativeBearerToken();
+    if (bearer) headers['Authorization'] = `Bearer ${bearer}`;
+  }
+  return fetch(`${getApiBaseUrl()}${item.path}`, {
     method: item.method,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'TurfLedger',
-      'X-Idempotency-Key': item.idempotencyKey,
-    },
+    headers,
     credentials: 'include',
     body: item.body,
   });

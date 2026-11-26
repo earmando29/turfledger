@@ -1,0 +1,11 @@
+[Unit]
+Description=TurfLedger 3-2-1 Encrypted Backup (PostgreSQL + Media)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/turfledger/ops/backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

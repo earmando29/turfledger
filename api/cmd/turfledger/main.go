@@ -31,6 +31,8 @@ func main() {
 			os.Exit(runHealthcheck())
 		case "reset-password":
 			os.Exit(runResetPassword(os.Args[2:]))
+		case "reset-demo":
+			os.Exit(runResetDemo())
 		}
 	}
 
@@ -84,9 +86,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	apiSrv := httpapi.NewServer(cfg, pool, objStore, logger)
+	apiSrv.StartDemoResetScheduler(ctx)
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewServer(cfg, pool, objStore, logger),
+		Handler:           apiSrv,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -223,5 +228,52 @@ func runResetPassword(args []string) int {
 		return 1
 	}
 	fmt.Printf("Password updated and active sessions revoked for %s\n", user.Email)
+	return 0
+}
+
+// runResetDemo resets the isolated Portfolio Demo organization on demand via CLI.
+func runResetDemo() int {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to connect to PostgreSQL: %v\n", err)
+		return 1
+	}
+	defer pool.Close()
+
+	var objStore storage.ObjectStore
+	switch cfg.StorageDriver {
+	case "local":
+		objStore, err = storage.NewLocalFSStore(cfg.StorageLocalDir)
+	case "s3":
+		objStore, err = storage.NewS3Store(storage.S3Config{
+			Endpoint:        cfg.S3Endpoint,
+			Region:          cfg.S3Region,
+			Bucket:          cfg.S3Bucket,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretAccessKey,
+		})
+	default:
+		err = fmt.Errorf("unsupported STORAGE_DRIVER %q", cfg.StorageDriver)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to initialize storage: %v\n", err)
+		return 1
+	}
+
+	srv := httpapi.NewServer(cfg, pool, objStore, logger)
+	if err := srv.ResetDemoWorkspace(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "demo reset failed: %v\n", err)
+		return 1
+	}
+	fmt.Println("Portfolio demo workspace reset and re-seeded successfully.")
 	return 0
 }

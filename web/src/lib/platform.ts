@@ -3,8 +3,38 @@
 // When packaged with Capacitor (Milestone 6), swap native hooks behind this boundary
 // without changing any UI component.
 
+const NATIVE_TOKEN_KEY = 'turfledger_native_session_token';
+
 export function isNativeCapacitor(): boolean {
   return typeof window !== 'undefined' && 'Capacitor' in window;
+}
+
+export function getApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  return '';
+}
+
+export function getNativeBearerToken(): string | null {
+  if (!isNativeCapacitor()) return null;
+  try {
+    return window.localStorage.getItem(NATIVE_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setNativeBearerToken(token: string | null): void {
+  if (!isNativeCapacitor()) return;
+  try {
+    if (token) {
+      window.localStorage.setItem(NATIVE_TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(NATIVE_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function openMapsNavigation(address: string, lat?: number | null, lng?: number | null): void {

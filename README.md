@@ -1,48 +1,40 @@
 # TurfLedger
 
-Self-hosted, mobile-first operations, recurring route scheduling, client ledger bookkeeping, and proof-of-work photo platform for landscaping & lawn care owners.
+A self-hosted, bilingual (**English / Spanish**), offline-first web & mobile operations platform for lawn care and landscaping businesses. Built as a single ~14 MB static Go binary embedding a React 19 + TypeScript + Tailwind v4 PWA, backed by PostgreSQL 17 and deployed release-only to a Proxmox Zero-Trust DMZ LXC behind Cloudflare Tunnel.
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the complete Product Specification, Relational Schema, Offline Sync design, and Proxmox Zero-Trust DMZ deployment blueprint.
+## Highlights
+- **Grouped Per-House Route & Schedule:** Same-day recurring **Lawn Care** and **One-Off Jobs** at the same property collapse into **one House Stop Card** with whole-house reordering, battery-safe on-demand **Near Me** proximity sorting (ArcGIS US Suggest + public-domain US Census / OSM geocoding), **Rain-Day Bulk Push** with 1-tap Undo, and independent per-task Complete / Paid / Move Day / Add-Ons controls.
+- **Multi-Property CRM & Bulk CSV Import:** Unlimited properties per client, high-contrast red Dog/Hazard banners, tap-to-copy gate codes, 1-tap Apple/Google Maps Navigation / Call / SMS, soft-archiving, auto-scheduling on create, CSV import with an admin **Resolution Queue**, and per-org versioned JSON backup & restore.
+- **Client Ledger & Void-Only Financial Integrity:** Historical job price snapshots, lump-sum check FIFO allocation + account credits, payment breakdowns showing exact covered jobs + 1-tap photo links, void-only payments with required reason, 1-tap bilingual SMS balance reminders, and an **append-only PostgreSQL trigger-enforced `audit_logs` trail**.
+- **Optional Photo Proof & Grouped Gallery:** Pure-Go JPEG/PNG/WebP pipeline that extracts EXIF orientation/timestamp/GPS, strips private EXIF tags on re-encode, generates 480px thumbnails, stores SHA-256 tamper digests, and supports both local disk and zero-dependency S3 / Cloudflare R2 (`STORAGE_DRIVER=s3`). Gallery groups Before/After yard work side-by-side by **Day → Residence → Job** with inline editing, date-range & Lawn Care/One-Off filters, and DB-enforced exclusion of `payment_proof` and `issue_damage` photos.
+- **Offline Field Outbox & Idempotency:** IndexedDB mutation queue (`web/src/lib/outbox.ts`) paired with server-side `X-Idempotency-Key` replay protection so completions and payments never duplicate when cell signal drops.
+- **Zero-Trust Auth & Demo Sandbox:** Argon2id passwords, hashed opaque sessions (`HttpOnly` cookie on web, Bearer on Capacitor), optional TOTP 2FA + single-use recovery codes, built-in `reset-password` & `reset-demo` CLI commands, and a nightly auto-resetting Portfolio Demo org (`DEMO_RESET_CRON`).
 
-## Stack (Optimized for Low Proxmox LXC Resource Usage)
-- **Backend:** Go (`chi`, `pgx/v5`, `sqlc`, `goose`) — single static binary embedding the frontend PWA (~22 MB distroless image, ~25–35 MB idle RAM)
-- **Database:** PostgreSQL 17 (multi-tenant `organization_id` schema, client ledger + allocations, trigger-enforced append-only `audit_logs`)
-- **Frontend:** React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + TanStack Query + Vite PWA (Capacitor-ready for iOS/Android)
-- **Storage:** `ObjectStore` adapter (`LocalFSStore` by default, zero extra RAM; S3 / Cloudflare R2 ready)
+## Documentation
+- Architecture & Schema Spec: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Proxmox DMZ Release-Only Deployment & 3-2-1 Backups: [`docs/DEPLOY.md`](docs/DEPLOY.md)
+- PWA & Capacitor Mobile Packaging: [`docs/MOBILE.md`](docs/MOBILE.md)
 
 ## Local Development
-
 ```bash
-# 1. Start PostgreSQL 17
-make docker-dev-up
-
-# 2. Copy env template
+# 1. Start PostgreSQL 17 and load .env
 cp .env.example .env
 
-# 3. Run Go API (applies embedded SQL migrations automatically)
-export $(grep -v '^#' .env | xargs) && make dev-api
+# 2. Build embedded React PWA
+cd web && npm install && npm run build
 
-# 4. In another terminal, run Vite dev server (proxies /api -> :8080)
-cd web && npm install && npm run dev
+# 3. Run Go API + embedded PWA on http://localhost:8080
+cd ../api && go run ./cmd/turfledger
 ```
 
-## Production Deployment (Release-Only via GHCR — Never Build on Server)
-
-GitHub Actions (`.github/workflows/release.yml`) runs all tests and publishes signed multi-arch (`linux/amd64`, `linux/arm64`) distroless images to `ghcr.io/earmando29/turfledger` on every `v*.*.*` tag (and `:edge` on `main`).
-
-On your Proxmox DMZ LXC, **never build from source** — just pull a pinned release tag:
-
+## Verification
 ```bash
-# In your DMZ LXC deployment folder (containing docker-compose.yml + ./secrets/*)
-echo "TURFLEDGER_VERSION=v0.1.0" > .env
-docker compose pull app
-docker compose up -d
-```
+# Frontend typecheck & production PWA build
+cd web && npm run typecheck && npm run build
 
-## Milestones
-- [x] **Milestone 1:** Monorepo skeleton, PostgreSQL schema & migrations, `sqlc`, Argon2id sessions, TOTP 2FA, CSRF/rate-limiting, `LocalFSStore`, React Vite PWA shell, hardened Docker Compose & CI.
-- [x] **Milestone 2:** Clients & multi-property CRM, proximity-biased US address autocomplete, gate codes/dog hazard banners, property archiving, service catalog presets, and bilingual **English / Spanish (`EN` / `ES`)** UI.
-- [x] **Milestone 3:** Rolling-horizon recurrence engine, Today's Route, drag-and-drop stop ordering, Rain-Day bulk push, and Weekly Schedule view.
-- [x] **Milestone 4:** Job line items & 1-tap add-ons, `Complete` + `Paid` route buttons, battery-safe on-demand `Near Me` sorting, Rain Push preview & Undo, auto-schedule toggle on client/property creation, CSV bulk import + Resolution Queue, Client Ledger FIFO payments & void-only corrections, shareable receipts, Owner Revenue Dashboard, and per-org `.turfledger.json` backup/restore.
-- [ ] **Milestone 5:** Photo evidence pipeline (EXIF extract/strip, thumbnails, SHA-256), Portfolio Gallery, IndexedDB offline outbox.
-- [ ] **Milestone 6:** Seeded nightly-reset Portfolio Demo data, Capacitor iOS/Android shell, Playwright E2E suite, `restic` 3-2-1 backup scripts.
+# Go unit, race, and real PostgreSQL 17 integration tests
+cd api && go vet ./... && go test -race ./...
+
+# Mobile-viewport Playwright E2E suite (against live server on :8080)
+cd web && npm run test:e2e
+```
