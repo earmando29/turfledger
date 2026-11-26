@@ -342,6 +342,22 @@ const en = {
   'backup.exportBtn': 'Download Backup (.json)',
   'backup.importBtn': 'Restore from Backup (.json)',
   'backup.restoredMsg': 'Backup restored cleanly.',
+
+  // Job Type Distinction & One-Off Presets
+  'jobType.lawnCare': 'Lawn Care',
+  'jobType.oneOff': 'One-Off Job',
+  'jobType.extraSingular': 'Extra',
+  'jobType.extraPlural': 'Extras',
+  'oneOff.selectTypeLabel': 'Job Type / Service *',
+  'oneOff.otherOption': 'Other (Custom description)',
+  'oneOff.customLabel': 'Custom Service Description *',
+  'oneOff.presetOneTimeMow': 'One-Time Mow & Trim',
+  'oneOff.presetLeafCleanup': 'Leaf Cleanup & Haul-Away',
+  'oneOff.presetHedgeTrim': 'Hedge & Shrub Trimming',
+  'oneOff.presetMulchInstall': 'Mulch Installation',
+  'oneOff.presetYardCleanup': 'Spring / Fall Yard Cleanup',
+  'oneOff.presetWeedBeds': 'Weed Control & Flower Beds',
+  'oneOff.presetStormDebris': 'Storm Debris Removal',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -684,6 +700,22 @@ const es: Record<TranslationKey, string> = {
   'backup.exportBtn': 'Descargar respaldo (.json)',
   'backup.importBtn': 'Restaurar desde respaldo (.json)',
   'backup.restoredMsg': 'Respaldo restaurado correctamente.',
+
+  // Job Type Distinction & One-Off Presets
+  'jobType.lawnCare': 'Césped',
+  'jobType.oneOff': 'Trabajo único',
+  'jobType.extraSingular': 'Extra',
+  'jobType.extraPlural': 'Extras',
+  'oneOff.selectTypeLabel': 'Tipo de trabajo / servicio *',
+  'oneOff.otherOption': 'Otro (escribir personalizado)',
+  'oneOff.customLabel': 'Descripción personalizada *',
+  'oneOff.presetOneTimeMow': 'Corte y orillado único',
+  'oneOff.presetLeafCleanup': 'Limpieza y recolección de hojas',
+  'oneOff.presetHedgeTrim': 'Poda de arbustos y setos',
+  'oneOff.presetMulchInstall': 'Instalación de mantillo (mulch)',
+  'oneOff.presetYardCleanup': 'Limpieza general de patio',
+  'oneOff.presetWeedBeds': 'Deshierbe de jardines y camas',
+  'oneOff.presetStormDebris': 'Limpieza de ramas / tormenta',
 };
 
 const dictionaries: Record<Locale, Record<TranslationKey, string>> = { en, es };

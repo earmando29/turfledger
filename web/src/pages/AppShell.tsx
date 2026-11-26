@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CalendarDays,
@@ -22,14 +22,52 @@ import { ScheduleView, TodayRouteView } from './RouteView';
 
 type Tab = 'today' | 'schedule' | 'clients' | 'ledger';
 
+function parseRouteFromLocation(): { tab: Tab; security: boolean } {
+  const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (path === 'security') return { tab: 'today', security: true };
+  if (path === 'schedule' || path === 'clients' || path === 'ledger' || path === 'today') {
+    return { tab: path, security: false };
+  }
+  return { tab: 'today', security: false };
+}
+
 export function AppShell() {
   const qc = useQueryClient();
   const { session, logout, refresh } = useAuth();
   const { t, locale } = useI18n();
-  const [tab, setTab] = useState<Tab>('today');
-  const [showSecurity, setShowSecurity] = useState(false);
+  const initialRoute = parseRouteFromLocation();
+  const [tab, setTab] = useState<Tab>(initialRoute.tab);
+  const [showSecurity, setShowSecurity] = useState(initialRoute.security);
   const [isOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRouteFromLocation();
+      setTab(next.tab);
+      setShowSecurity(next.security);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  function navigateTab(nextTab: Tab) {
+    setShowSecurity(false);
+    setTab(nextTab);
+    const targetPath = `/${nextTab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  }
+
+  function toggleSecurityPanel(open?: boolean) {
+    const next = open ?? !showSecurity;
+    setShowSecurity(next);
+    const targetPath = next ? '/security' : `/${tab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  }
 
   // TOTP enrollment state
   const [setupData, setSetupData] = useState<{ secret: string; otpauth_url: string } | null>(null);
@@ -144,7 +182,7 @@ export function AppShell() {
           <LanguageToggle />
           <button
             type="button"
-            onClick={() => setShowSecurity((v) => !v)}
+            onClick={() => toggleSecurityPanel()}
             className="h-10 px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-medium flex items-center gap-1.5"
             title={t('shell.security')}
           >
@@ -178,7 +216,7 @@ export function AppShell() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowSecurity(false)}
+                  onClick={() => toggleSecurityPanel(false)}
                   className="text-sm font-medium text-[#15803d] hover:underline"
                 >
                   {t('common.done')}
@@ -351,10 +389,7 @@ export function AppShell() {
               <button
                 key={id}
                 type="button"
-                onClick={() => {
-                  setShowSecurity(false);
-                  setTab(id);
-                }}
+                onClick={() => navigateTab(id)}
                 className={`flex flex-col items-center justify-center gap-1 text-xs font-semibold transition ${
                   active ? 'text-[#14532d]' : 'text-slate-500 hover:text-slate-800'
                 }`}

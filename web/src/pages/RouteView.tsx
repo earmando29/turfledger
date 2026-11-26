@@ -27,6 +27,7 @@ import {
   RotateCcw,
   Share2,
   SkipForward,
+  Sparkles,
   Trash2,
   Undo2,
   X,
@@ -65,10 +66,36 @@ export function ScheduleView() {
   const qc = useQueryClient();
   const { t, locale, weekdays } = useI18n();
   const todayISO = toISODateLocal(new Date());
-  const [subTab, setSubTab] = useState<'week' | 'rules'>('week');
-  const [weekStartISO, setWeekStartISO] = useState(() => startOfWeekISO(todayISO));
-  const [selectedDayISO, setSelectedDayISO] = useState(todayISO);
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialSubTab = urlParams.get('view') === 'rules' ? 'rules' : 'week';
+  const initialDay = /^\d{4}-\d{2}-\d{2}$/.test(urlParams.get('day') ?? '')
+    ? urlParams.get('day')!
+    : todayISO;
+
+  const [subTab, setSubTabState] = useState<'week' | 'rules'>(initialSubTab);
+  const [weekStartISO, setWeekStartISO] = useState(() => startOfWeekISO(initialDay));
+  const [selectedDayISO, setSelectedDayISOState] = useState(initialDay);
   const [editingRule, setEditingRule] = useState<ScheduleListItem | 'new' | null>(null);
+
+  function syncScheduleURL(nextSub: 'week' | 'rules', nextDay: string) {
+    const params = new URLSearchParams(window.location.search);
+    if (nextSub === 'rules') params.set('view', 'rules');
+    else params.delete('view');
+    if (nextDay !== todayISO) params.set('day', nextDay);
+    else params.delete('day');
+    const qs = params.toString();
+    window.history.replaceState(null, '', `/schedule${qs ? `?${qs}` : ''}`);
+  }
+
+  function setSubTab(next: 'week' | 'rules') {
+    setSubTabState(next);
+    syncScheduleURL(next, selectedDayISO);
+  }
+
+  function setSelectedDayISO(next: string) {
+    setSelectedDayISOState(next);
+    syncScheduleURL(subTab, next);
+  }
 
   const weekEndISO = addDaysLocal(weekStartISO, 6);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDaysLocal(weekStartISO, i));
@@ -629,8 +656,17 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
             const badge = jobStatusBadge(job.status);
             const isCompleted = job.status === 'completed';
             const isPaid = job.payment_state === 'paid';
+            const isOneOff = !job.schedule_id;
+            const extraCount = Math.max((job.line_item_count ?? 1) - 1, 0);
             const distMiles = distancesByJob[job.id];
             const isPinnedNearest = job.id === nearestJobId;
+
+            const cadenceShort =
+              job.recurrence_kind === 'biweekly'
+                ? t('sched.biweekly').split(' ')[0]
+                : job.recurrence_kind === 'monthly'
+                  ? t('sched.monthly')
+                  : t('sched.weekly');
 
             return (
               <div
@@ -639,7 +675,9 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                 onDragStart={() => setDraggedJobId(job.id)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => handleDrop(job.id)}
-                className={`rounded-2xl border p-4 space-y-3 transition ${
+                className={`rounded-2xl border border-l-4 p-4 space-y-3 transition ${
+                  isOneOff ? 'border-l-violet-600' : 'border-l-[#15803d]'
+                } ${
                   isPinnedNearest
                     ? 'bg-white border-2 border-emerald-500 shadow-sm'
                     : isCompleted
@@ -649,6 +687,33 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                         : 'bg-white border-slate-200 shadow-xs'
                 }`}
               >
+                {/* Job Type Banner Row: Recurring Lawn Care vs One-Off Job vs +Extras */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {isOneOff ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 border border-violet-300 px-2.5 py-0.5 text-[11px] font-bold text-violet-900">
+                      <Sparkles className="h-3 w-3" />
+                      {t('jobType.oneOff')}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
+                      <Repeat className="h-3 w-3" />
+                      {t('jobType.lawnCare')} · {cadenceShort}
+                    </span>
+                  )}
+
+                  {extraCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[11px] font-bold text-amber-950">
+                      <Receipt className="h-3 w-3" />+{extraCount}{' '}
+                      {extraCount === 1 ? t('jobType.extraSingular') : t('jobType.extraPlural')}
+                    </span>
+                  )}
+
+                  {isOneOff && job.primary_description && (
+                    <span className="text-xs font-semibold text-violet-900 truncate">
+                      — {job.primary_description}
+                    </span>
+                  )}
+                </div>
                 {/* Red Dog / Hazard Warning Banner */}
                 {(job.has_dog_warning || job.hazard_notes) && !isCompleted && (
                   <div className="rounded-xl bg-red-50 border-2 border-red-300 px-3.5 py-2.5 flex items-start gap-2.5 text-red-950">
@@ -1449,31 +1514,77 @@ function OneOffJobModal({
     queryKey: ['active-properties'],
     queryFn: api.listActiveProperties,
   });
+  const catalogQuery = useQuery({
+    queryKey: ['catalog'],
+    queryFn: () => api.listCatalog(false),
+  });
+
+  const builtInPresets = [
+    { key: 'preset:mow', label: t('oneOff.presetOneTimeMow'), usePropertyRate: true },
+    { key: 'preset:leaf', label: t('oneOff.presetLeafCleanup'), usePropertyRate: false },
+    { key: 'preset:hedge', label: t('oneOff.presetHedgeTrim'), usePropertyRate: false },
+    { key: 'preset:mulch', label: t('oneOff.presetMulchInstall'), usePropertyRate: false },
+    { key: 'preset:cleanup', label: t('oneOff.presetYardCleanup'), usePropertyRate: false },
+    { key: 'preset:weed', label: t('oneOff.presetWeedBeds'), usePropertyRate: false },
+    { key: 'preset:storm', label: t('oneOff.presetStormDebris'), usePropertyRate: false },
+  ];
 
   const [propertyId, setPropertyId] = useState('');
   const [date, setDate] = useState(defaultDate);
-  const [description, setDescription] = useState('');
+  const [selectedService, setSelectedService] = useState<string>('preset:mow');
+  const [customDescription, setCustomDescription] = useState('');
   const [priceDollars, setPriceDollars] = useState('65.00');
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const catalogItems = catalogQuery.data?.items ?? [];
+
   function handlePropChange(id: string) {
     setPropertyId(id);
     const found = propsQuery.data?.items.find((p) => p.id === id);
-    if (found) {
+    if (found && selectedService === 'preset:mow') {
       setPriceDollars((found.default_rate_cents / 100).toFixed(2));
     }
   }
 
+  function handleServiceChange(val: string) {
+    setSelectedService(val);
+    if (val.startsWith('catalog:')) {
+      const catId = val.slice('catalog:'.length);
+      const found = catalogItems.find((c) => c.id === catId);
+      if (found) {
+        setPriceDollars((found.default_price_cents / 100).toFixed(2));
+      }
+    } else if (val === 'preset:mow' && propertyId) {
+      const prop = propsQuery.data?.items.find((p) => p.id === propertyId);
+      if (prop) {
+        setPriceDollars((prop.default_rate_cents / 100).toFixed(2));
+      }
+    }
+  }
+
+  function resolveDescription(): string {
+    if (selectedService === 'other') {
+      return customDescription.trim();
+    }
+    if (selectedService.startsWith('catalog:')) {
+      const catId = selectedService.slice('catalog:'.length);
+      return catalogItems.find((c) => c.id === catId)?.name ?? '';
+    }
+    return builtInPresets.find((p) => p.key === selectedService)?.label ?? '';
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    const desc = resolveDescription();
+    if (!desc) return;
     setErr(null);
     setSaving(true);
     try {
       await api.createAdHocJob({
         property_id: propertyId,
         scheduled_date: date,
-        description,
+        description: desc,
         price_cents: dollarsToCents(priceDollars),
       });
       onCreated();
@@ -1504,6 +1615,48 @@ function OneOffJobModal({
             ))}
           </select>
         </div>
+
+        <div>
+          <label className="block text-sm font-semibold mb-1">{t('oneOff.selectTypeLabel')}</label>
+          <select
+            value={selectedService}
+            onChange={(e) => handleServiceChange(e.target.value)}
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+          >
+            {catalogItems.length > 0 && (
+              <optgroup label={t('crm.catalogTab')}>
+                {catalogItems.map((cat) => (
+                  <option key={cat.id} value={`catalog:${cat.id}`}>
+                    {cat.name} ({formatCents(cat.default_price_cents)})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label={t('jobType.oneOff')}>
+              {builtInPresets.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <option value="other">{t('oneOff.otherOption')}</option>
+          </select>
+        </div>
+
+        {selectedService === 'other' && (
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('oneOff.customLabel')}</label>
+            <input
+              required
+              autoFocus
+              value={customDescription}
+              onChange={(e) => setCustomDescription(e.target.value)}
+              placeholder={t('route.jobDescPlaceholder')}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-sm font-semibold mb-1">{t('route.serviceDate')}</label>
@@ -1528,20 +1681,10 @@ function OneOffJobModal({
             />
           </div>
         </div>
-        <div>
-          <label className="block text-sm font-semibold mb-1">{t('route.jobDescription')}</label>
-          <input
-            required
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder={t('route.jobDescPlaceholder')}
-            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
-          />
-        </div>
         <button
           type="submit"
           disabled={saving}
-          className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
+          className="w-full h-12 rounded-xl bg-violet-700 hover:bg-violet-800 text-white font-semibold disabled:opacity-60"
         >
           {saving ? t('common.saving') : t('route.createJobBtn')}
         </button>

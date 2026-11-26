@@ -24,7 +24,13 @@ import { openSMS, shareTextSummary } from '../lib/platform';
 export function LedgerView() {
   const qc = useQueryClient();
   const { t, locale } = useI18n();
-  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const initialClient = new URLSearchParams(window.location.search).get('client');
+  const [selectedClientId, setSelectedClientIdState] = useState<string | null>(initialClient);
+
+  function setSelectedClientId(next: string | null) {
+    setSelectedClientIdState(next);
+    window.history.replaceState(null, '', next ? `/ledger?client=${next}` : '/ledger');
+  }
   const [recordingForClient, setRecordingForClient] = useState<{
     id: string;
     name: string;

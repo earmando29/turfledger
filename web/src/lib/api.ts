@@ -232,6 +232,8 @@ export interface RouteJobItem {
   paid_cents: number;
   balance_due_cents: number;
   payment_state: PaymentState;
+  line_item_count: number;
+  primary_description: string;
 }
 
 export interface JobLineItem {

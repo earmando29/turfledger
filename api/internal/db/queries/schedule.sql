@@ -157,7 +157,9 @@ SELECT
     s.recurrence_kind,
     vb.paid_cents::BIGINT AS paid_cents,
     vb.balance_due_cents::BIGINT AS balance_due_cents,
-    vb.payment_state::TEXT AS payment_state
+    vb.payment_state::TEXT AS payment_state,
+    COALESCE((SELECT COUNT(*) FROM job_line_items li WHERE li.job_id = j.id), 0)::INTEGER AS line_item_count,
+    COALESCE((SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1), '')::TEXT AS primary_description
 FROM jobs j
 JOIN clients c ON c.id = j.client_id AND c.organization_id = j.organization_id
 JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id

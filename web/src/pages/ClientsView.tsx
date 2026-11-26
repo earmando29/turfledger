@@ -51,11 +51,35 @@ type SubTab = 'clients' | 'catalog' | 'resolutions';
 export function ClientsView() {
   const qc = useQueryClient();
   const { t, locale, weekdays, formatBillingNote } = useI18n();
-  const [subTab, setSubTab] = useState<SubTab>('clients');
+  const urlParams = new URLSearchParams(window.location.search);
+  const rawView = urlParams.get('view');
+  const initialSubTab: SubTab =
+    rawView === 'catalog' || rawView === 'resolutions' ? rawView : 'clients';
+  const initialClientId = urlParams.get('client');
+
+  const [subTab, setSubTabState] = useState<SubTab>(initialSubTab);
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [showArchivedProps, setShowArchivedProps] = useState(false);
-  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [selectedClientId, setSelectedClientIdState] = useState<string | null>(initialClientId);
+
+  function syncClientsURL(nextSub: SubTab, nextClientId: string | null) {
+    const params = new URLSearchParams();
+    if (nextSub !== 'clients') params.set('view', nextSub);
+    if (nextClientId) params.set('client', nextClientId);
+    const qs = params.toString();
+    window.history.replaceState(null, '', `/clients${qs ? `?${qs}` : ''}`);
+  }
+
+  function setSubTab(next: SubTab) {
+    setSubTabState(next);
+    syncClientsURL(next, selectedClientId);
+  }
+
+  function setSelectedClientId(next: string | null) {
+    setSelectedClientIdState(next);
+    syncClientsURL(subTab, next);
+  }
 
   // Modals
   const [editingClient, setEditingClient] = useState<ClientRecord | 'new' | null>(null);
