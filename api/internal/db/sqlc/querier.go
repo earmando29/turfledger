@@ -105,6 +105,7 @@ type Querier interface {
 	ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRangeParams) ([]ListJobsByDateRangeRow, error)
 	ListMediaByJob(ctx context.Context, arg ListMediaByJobParams) ([]MediaAttachment, error)
 	ListMediaByPayment(ctx context.Context, arg ListMediaByPaymentParams) ([]MediaAttachment, error)
+	ListPaymentAllocationsWithJobs(ctx context.Context, arg ListPaymentAllocationsWithJobsParams) ([]ListPaymentAllocationsWithJobsRow, error)
 	ListPendingImportResolutions(ctx context.Context, organizationID uuid.UUID) ([]ImportResolutionItem, error)
 	ListPortfolioMedia(ctx context.Context, arg ListPortfolioMediaParams) ([]ListPortfolioMediaRow, error)
 	// ============================================================

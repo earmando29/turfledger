@@ -274,6 +274,66 @@ func (s *Server) handleDeleteJobLineItem(w http.ResponseWriter, r *http.Request)
 // CLIENT LEDGER, RECORD PAYMENT & VOID PAYMENT
 // ============================================================
 
+type paymentAllocationDetailDTO struct {
+	JobID         uuid.UUID `json:"job_id"`
+	AmountCents   int64     `json:"amount_cents"`
+	ScheduledDate string    `json:"scheduled_date"`
+	IsRecurring   bool      `json:"is_recurring"`
+	JobTitle      string    `json:"job_title"`
+	PropertyLabel *string   `json:"property_label,omitempty"`
+	AddressLine1  string    `json:"address_line1"`
+	PhotoCount    int32     `json:"photo_count"`
+}
+
+type enrichedPaymentDTO struct {
+	ID              uuid.UUID                    `json:"id"`
+	OrganizationID  uuid.UUID                    `json:"organization_id"`
+	ClientID        uuid.UUID                    `json:"client_id"`
+	ClientName      string                       `json:"client_name,omitempty"`
+	AmountCents     int64                        `json:"amount_cents"`
+	Method          sqlc.PaymentMethod           `json:"method"`
+	ReferenceNumber *string                      `json:"reference_number"`
+	ReceivedAt      time.Time                    `json:"received_at"`
+	Notes           *string                      `json:"notes"`
+	Status          sqlc.PaymentStatus           `json:"status"`
+	VoidedAt        *time.Time                   `json:"voided_at"`
+	VoidReason      *string                      `json:"void_reason"`
+	AllocatedCents  int64                        `json:"allocated_cents"`
+	ProofPhotoCount int32                        `json:"proof_photo_count"`
+	Allocations     []paymentAllocationDetailDTO `json:"allocations"`
+}
+
+func (s *Server) loadPaymentAllocationMap(ctx context.Context, orgID uuid.UUID, paymentIDs []uuid.UUID) (map[uuid.UUID][]paymentAllocationDetailDTO, error) {
+	out := make(map[uuid.UUID][]paymentAllocationDetailDTO, len(paymentIDs))
+	if len(paymentIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.queries.ListPaymentAllocationsWithJobs(ctx, sqlc.ListPaymentAllocationsWithJobsParams{
+		OrganizationID: orgID,
+		PaymentIds:     paymentIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		dateStr := ""
+		if r.ScheduledDate.Valid {
+			dateStr = r.ScheduledDate.Time.Format("2006-01-02")
+		}
+		out[r.PaymentID] = append(out[r.PaymentID], paymentAllocationDetailDTO{
+			JobID:         r.JobID,
+			AmountCents:   r.AmountCents,
+			ScheduledDate: dateStr,
+			IsRecurring:   r.ScheduleID.Valid,
+			JobTitle:      r.JobTitle,
+			PropertyLabel: r.PropertyLabel,
+			AddressLine1:  r.AddressLine1,
+			PhotoCount:    r.PhotoCount,
+		})
+	}
+	return out, nil
+}
+
 func (s *Server) handleLedgerDashboard(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
 	today := orgTodayDate(p.OrgTimezone)
@@ -304,10 +364,45 @@ func (s *Server) handleLedgerDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	payIDs := make([]uuid.UUID, 0, len(recentPayments))
+	for _, rp := range recentPayments {
+		payIDs = append(payIDs, rp.ID)
+	}
+	allocMap, err := s.loadPaymentAllocationMap(r.Context(), p.OrganizationID, payIDs)
+	if err != nil {
+		s.logger.Warn("load recent payment allocations failed", slog.Any("err", err))
+		allocMap = map[uuid.UUID][]paymentAllocationDetailDTO{}
+	}
+
+	enrichedRecent := make([]enrichedPaymentDTO, 0, len(recentPayments))
+	for _, rp := range recentPayments {
+		allocs := allocMap[rp.ID]
+		if allocs == nil {
+			allocs = []paymentAllocationDetailDTO{}
+		}
+		enrichedRecent = append(enrichedRecent, enrichedPaymentDTO{
+			ID:              rp.ID,
+			OrganizationID:  rp.OrganizationID,
+			ClientID:        rp.ClientID,
+			ClientName:      rp.ClientName,
+			AmountCents:     rp.AmountCents,
+			Method:          rp.Method,
+			ReferenceNumber: rp.ReferenceNumber,
+			ReceivedAt:      rp.ReceivedAt,
+			Notes:           rp.Notes,
+			Status:          rp.Status,
+			VoidedAt:        rp.VoidedAt,
+			VoidReason:      rp.VoidReason,
+			AllocatedCents:  rp.AllocatedCents,
+			ProofPhotoCount: rp.ProofPhotoCount,
+			Allocations:     allocs,
+		})
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"metrics":         metrics,
 		"client_balances": balances,
-		"recent_payments": recentPayments,
+		"recent_payments": enrichedRecent,
 	})
 }
 
@@ -356,12 +451,14 @@ func (s *Server) handleGetClientLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	payIDs := make([]uuid.UUID, 0, len(payments))
 	var totalBilled, totalDue, totalPosted, totalAllocated int64
 	for _, j := range jobs {
 		totalBilled += j.BillableCents
 		totalDue += j.BalanceDueCents
 	}
 	for _, pay := range payments {
+		payIDs = append(payIDs, pay.ID)
 		if pay.Status == sqlc.PaymentStatusPosted {
 			totalPosted += pay.AmountCents
 			totalAllocated += pay.AllocatedCents
@@ -370,6 +467,36 @@ func (s *Server) handleGetClientLedger(w http.ResponseWriter, r *http.Request) {
 	credit := totalPosted - totalAllocated
 	if credit < 0 {
 		credit = 0
+	}
+
+	allocMap, err := s.loadPaymentAllocationMap(r.Context(), p.OrganizationID, payIDs)
+	if err != nil {
+		s.logger.Warn("load client payment allocations failed", slog.Any("err", err))
+		allocMap = map[uuid.UUID][]paymentAllocationDetailDTO{}
+	}
+	enrichedPayments := make([]enrichedPaymentDTO, 0, len(payments))
+	for _, pay := range payments {
+		allocs := allocMap[pay.ID]
+		if allocs == nil {
+			allocs = []paymentAllocationDetailDTO{}
+		}
+		enrichedPayments = append(enrichedPayments, enrichedPaymentDTO{
+			ID:              pay.ID,
+			OrganizationID:  pay.OrganizationID,
+			ClientID:        pay.ClientID,
+			ClientName:      client.FullName,
+			AmountCents:     pay.AmountCents,
+			Method:          pay.Method,
+			ReferenceNumber: pay.ReferenceNumber,
+			ReceivedAt:      pay.ReceivedAt,
+			Notes:           pay.Notes,
+			Status:          pay.Status,
+			VoidedAt:        pay.VoidedAt,
+			VoidReason:      pay.VoidReason,
+			AllocatedCents:  pay.AllocatedCents,
+			ProofPhotoCount: pay.ProofPhotoCount,
+			Allocations:     allocs,
+		})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -382,7 +509,7 @@ func (s *Server) handleGetClientLedger(w http.ResponseWriter, r *http.Request) {
 		},
 		"unpaid_jobs": unpaidJobs,
 		"jobs":        jobs,
-		"payments":    payments,
+		"payments":    enrichedPayments,
 	})
 }
 

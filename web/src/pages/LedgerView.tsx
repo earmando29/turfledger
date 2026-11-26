@@ -8,7 +8,9 @@ import {
   DollarSign,
   MessageSquare,
   Plus,
+  Repeat,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { MediaModal } from '../components/MediaModal';
@@ -40,6 +42,10 @@ export function LedgerView() {
   } | null>(null);
   const [voidingPayment, setVoidingPayment] = useState<PaymentRecord | null>(null);
   const [proofPayment, setProofPayment] = useState<PaymentRecord | null>(null);
+  const [jobPhotosTarget, setJobPhotosTarget] = useState<{
+    jobId: string;
+    subtitle: string;
+  } | null>(null);
 
   const dashQuery = useQuery({
     queryKey: ['ledger', 'dashboard'],
@@ -64,15 +70,96 @@ export function LedgerView() {
   }
 
   async function sharePaymentReceipt(pay: PaymentRecord, clientName: string) {
+    const coveredLines = (pay.allocations ?? [])
+      .map((a) => {
+        const title = a.job_title || (a.is_recurring ? t('jobType.lawnCare') : t('jobType.oneOff'));
+        return `• ${title} (${a.scheduled_date} · ${a.address_line1}): ${formatCents(a.amount_cents)}`;
+      })
+      .join('\n');
     const text =
       locale === 'es'
-        ? `Comprobante de pago — ${new Date(pay.received_at).toLocaleDateString('es-US')}\nCliente: ${clientName}\nMonto recibido: ${formatCents(pay.amount_cents)}\nMétodo: ${pay.method.toUpperCase()}${pay.reference_number ? `\nRef: ${pay.reference_number}` : ''}`
-        : `Payment Receipt — ${new Date(pay.received_at).toLocaleDateString('en-US')}\nClient: ${clientName}\nAmount Received: ${formatCents(pay.amount_cents)}\nMethod: ${pay.method.toUpperCase()}${pay.reference_number ? `\nRef: ${pay.reference_number}` : ''}`;
+        ? `Comprobante de pago — ${new Date(pay.received_at).toLocaleDateString('es-US')}\nCliente: ${clientName}\nMonto recibido: ${formatCents(pay.amount_cents)}\nMétodo: ${pay.method.toUpperCase()}${pay.reference_number ? `\nRef: ${pay.reference_number}` : ''}${coveredLines ? `\nServicios:\n${coveredLines}` : ''}`
+        : `Payment Receipt — ${new Date(pay.received_at).toLocaleDateString('en-US')}\nClient: ${clientName}\nAmount Received: ${formatCents(pay.amount_cents)}\nMethod: ${pay.method.toUpperCase()}${pay.reference_number ? `\nRef: ${pay.reference_number}` : ''}${coveredLines ? `\nServices Covered:\n${coveredLines}` : ''}`;
     try {
       await shareTextSummary('TurfLedger Receipt', text);
     } catch {
       // Dismissed
     }
+  }
+
+  function renderAllocationBreakdown(pay: PaymentRecord, clientLabel?: string) {
+    const allocs = pay.allocations ?? [];
+    const creditCents =
+      pay.status === 'posted' ? Math.max(pay.amount_cents - pay.allocated_cents, 0) : 0;
+    if (allocs.length === 0 && creditCents === 0 && !pay.notes) return null;
+
+    return (
+      <div className="mt-2 space-y-1.5">
+        {allocs.map((a) => {
+          const title = a.job_title || (a.is_recurring ? t('jobType.lawnCare') : t('jobType.oneOff'));
+          return (
+            <div
+              key={`${pay.id}-${a.job_id}`}
+              className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
+            >
+              <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                    a.is_recurring
+                      ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                      : 'bg-violet-50 text-violet-900 border border-violet-200'
+                  }`}
+                >
+                  {a.is_recurring ? (
+                    <Repeat className="h-2.5 w-2.5" />
+                  ) : (
+                    <Sparkles className="h-2.5 w-2.5" />
+                  )}
+                  {a.is_recurring ? t('jobType.lawnCare') : t('jobType.oneOff')}
+                </span>
+                <span className="font-semibold text-slate-900 truncate">{title}</span>
+                <span className="text-slate-500">
+                  · {a.scheduled_date} · {a.address_line1}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="font-mono font-semibold text-slate-700">
+                  {formatCents(a.amount_cents)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setJobPhotosTarget({
+                      jobId: a.job_id,
+                      subtitle: `${clientLabel || pay.client_name || ''} · ${a.address_line1} (${a.scheduled_date})`,
+                    })
+                  }
+                  className={`h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 ${
+                    a.photo_count > 0
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-600'
+                  }`}
+                  title={t('media.jobPhotosTitle')}
+                >
+                  <Camera className="h-3 w-3 text-[#14532d]" />
+                  {a.photo_count > 0 ? a.photo_count : t('media.photosBtn')}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {creditCents > 0 && (
+          <div className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+            +{formatCents(creditCents)} {t('ledger.appliedToCredit')}
+          </div>
+        )}
+
+        {pay.notes && (
+          <p className="text-xs text-slate-600 italic px-0.5">“{pay.notes}”</p>
+        )}
+      </div>
+    );
   }
 
   // ============================================================
@@ -166,66 +253,76 @@ export function LedgerView() {
                     return (
                       <li
                         key={pay.id}
-                        className={`py-3 flex items-center justify-between gap-3 ${
-                          isVoided ? 'opacity-60' : ''
-                        }`}
+                        className={`py-3 space-y-1 ${isVoided ? 'opacity-60' : ''}`}
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span
-                              className={`font-bold text-base ${
-                                isVoided ? 'line-through text-slate-500' : 'text-[#14532d]'
-                              }`}
-                            >
-                              {formatCents(pay.amount_cents)}
-                            </span>
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold uppercase text-slate-700">
-                              {pay.method}
-                            </span>
-                            {pay.reference_number && (
-                              <span className="text-xs font-mono text-slate-600">
-                                {pay.reference_number}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`font-bold text-base ${
+                                  isVoided ? 'line-through text-slate-500' : 'text-[#14532d]'
+                                }`}
+                              >
+                                {formatCents(pay.amount_cents)}
                               </span>
-                            )}
-                            {isVoided && (
-                              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
-                                {t('ledger.voidedBadge')}
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold uppercase text-slate-700">
+                                {pay.method}
                               </span>
-                            )}
+                              {pay.reference_number && (
+                                <span className="text-xs font-mono text-slate-600">
+                                  {pay.reference_number}
+                                </span>
+                              )}
+                              {isVoided && (
+                                <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                                  {t('ledger.voidedBadge')}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-0.5">
+                              {new Date(pay.received_at).toLocaleString(dateLocale)}
+                              {pay.void_reason && ` · ${pay.void_reason}`}
+                            </div>
                           </div>
-                          <div className="text-xs text-slate-500 mt-0.5">
-                            {new Date(pay.received_at).toLocaleString(dateLocale)}
-                            {pay.void_reason && ` · ${pay.void_reason}`}
-                          </div>
+                          {!isVoided && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setProofPayment(pay)}
+                                className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 ${
+                                  (pay.proof_photo_count ?? 0) > 0
+                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                                }`}
+                                title={t('media.paymentProofTitle')}
+                              >
+                                <Camera className="h-3.5 w-3.5 text-[#14532d]" />
+                                {(pay.proof_photo_count ?? 0) > 0 && (
+                                  <span className="rounded-full bg-[#14532d] text-white px-1 text-[10px] font-bold">
+                                    {pay.proof_photo_count}
+                                  </span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void sharePaymentReceipt(pay, data.client.full_name)}
+                                className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 text-xs font-semibold text-[#14532d]"
+                                title={t('route.shareReceiptBtn')}
+                              >
+                                <Share2 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setVoidingPayment(pay)}
+                                className="h-9 px-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 flex items-center gap-1"
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                {t('ledger.voidBtn')}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        {!isVoided && (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setProofPayment(pay)}
-                              className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
-                              title={t('media.paymentProofTitle')}
-                            >
-                              <Camera className="h-3.5 w-3.5 text-[#14532d]" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void sharePaymentReceipt(pay, data.client.full_name)}
-                              className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 text-xs font-semibold text-[#14532d]"
-                              title={t('route.shareReceiptBtn')}
-                            >
-                              <Share2 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setVoidingPayment(pay)}
-                              className="h-9 px-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 flex items-center gap-1"
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              {t('ledger.voidBtn')}
-                            </button>
-                          </div>
-                        )}
+                        {renderAllocationBreakdown(pay, data.client.full_name)}
                       </li>
                     );
                   })}
@@ -237,26 +334,66 @@ export function LedgerView() {
             <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
               <h3 className="text-base font-bold">{t('ledger.billedHistory')}</h3>
               <ul className="divide-y divide-slate-100">
-                {data.jobs.map((jb) => (
-                  <li key={jb.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-slate-900 truncate">
-                        {jb.scheduled_date.slice(0, 10)} · {jb.address_line1}
-                      </div>
-                      <div className="text-xs text-slate-500 capitalize">
-                        {jb.status} · {jb.payment_state}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-bold text-slate-900">{formatCents(jb.total_cents)}</div>
-                      {jb.balance_due_cents > 0 && (
-                        <div className="text-xs font-semibold text-red-700">
-                          {formatCents(jb.balance_due_cents)} due
+                {data.jobs.map((jb) => {
+                  const isRec = Boolean(jb.schedule_id);
+                  const title = jb.job_title || (isRec ? t('jobType.lawnCare') : t('jobType.oneOff'));
+                  return (
+                    <li key={jb.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              isRec
+                                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                                : 'bg-violet-50 text-violet-900 border border-violet-200'
+                            }`}
+                          >
+                            {isRec ? (
+                              <Repeat className="h-2.5 w-2.5" />
+                            ) : (
+                              <Sparkles className="h-2.5 w-2.5" />
+                            )}
+                            {title}
+                          </span>
+                          <span className="font-semibold text-slate-900 truncate">
+                            {jb.scheduled_date.slice(0, 10)} · {jb.address_line1}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                        <div className="text-xs text-slate-500 capitalize">
+                          {jb.status} · {jb.payment_state}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setJobPhotosTarget({
+                              jobId: jb.id,
+                              subtitle: `${data.client.full_name} · ${jb.address_line1} (${jb.scheduled_date.slice(0, 10)})`,
+                            })
+                          }
+                          className={`h-8 px-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${
+                            (jb.photo_count ?? 0) > 0
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                              : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600'
+                          }`}
+                          title={t('media.jobPhotosTitle')}
+                        >
+                          <Camera className="h-3.5 w-3.5 text-[#14532d]" />
+                          {(jb.photo_count ?? 0) > 0 && <span>{jb.photo_count}</span>}
+                        </button>
+                        <div className="text-right">
+                          <div className="font-bold text-slate-900">{formatCents(jb.total_cents)}</div>
+                          {jb.balance_due_cents > 0 && (
+                            <div className="text-xs font-semibold text-red-700">
+                              {formatCents(jb.balance_due_cents)} due
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           </>
@@ -296,6 +433,23 @@ export function LedgerView() {
             defaultCategory="payment_proof"
             lockPaymentProof
             onClose={() => setProofPayment(null)}
+            onChanged={() => {
+              void qc.invalidateQueries({ queryKey: ['ledger'] });
+            }}
+          />
+        )}
+
+        {jobPhotosTarget && (
+          <MediaModal
+            title={t('media.jobPhotosTitle')}
+            subtitle={jobPhotosTarget.subtitle}
+            jobId={jobPhotosTarget.jobId}
+            defaultCategory="after"
+            onClose={() => setJobPhotosTarget(null)}
+            onChanged={() => {
+              void qc.invalidateQueries({ queryKey: ['ledger'] });
+              void qc.invalidateQueries({ queryKey: ['jobs'] });
+            }}
           />
         )}
       </div>
@@ -437,59 +591,64 @@ export function LedgerView() {
               return (
                 <li
                   key={pay.id}
-                  className={`py-2.5 flex items-center justify-between gap-2 text-sm ${
-                    isVoided ? 'opacity-60' : ''
-                  }`}
+                  className={`py-2.5 space-y-1 text-sm ${isVoided ? 'opacity-60' : ''}`}
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-slate-900 truncate">{pay.client_name}</span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold uppercase text-slate-700">
-                        {pay.method}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-900 truncate">{pay.client_name}</span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold uppercase text-slate-700">
+                          {pay.method}
+                        </span>
+                        {pay.reference_number && (
+                          <span className="text-xs font-mono text-slate-500">
+                            {pay.reference_number}
+                          </span>
+                        )}
+                        {isVoided && (
+                          <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                            {t('ledger.voidedBadge')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {new Date(pay.received_at).toLocaleString(dateLocale)}
+                        {pay.void_reason && ` · ${pay.void_reason}`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`font-bold ${
+                          isVoided ? 'line-through text-slate-400' : 'text-[#14532d]'
+                        }`}
+                      >
+                        {formatCents(pay.amount_cents)}
                       </span>
-                      {pay.reference_number && (
-                        <span className="text-xs font-mono text-slate-500">
-                          {pay.reference_number}
-                        </span>
-                      )}
-                      {isVoided && (
-                        <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
-                          {t('ledger.voidedBadge')}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {new Date(pay.received_at).toLocaleString(dateLocale)}
-                      {pay.void_reason && ` · ${pay.void_reason}`}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`font-bold ${
-                        isVoided ? 'line-through text-slate-400' : 'text-[#14532d]'
-                      }`}
-                    >
-                      {formatCents(pay.amount_cents)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setProofPayment(pay)}
-                      className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1"
-                      title={t('media.paymentProofTitle')}
-                    >
-                      <Camera className="h-3.5 w-3.5 text-[#14532d]" />
-                      {t('media.proofBtn')}
-                    </button>
-                    {!isVoided && (
                       <button
                         type="button"
-                        onClick={() => setVoidingPayment(pay)}
-                        className="h-8 px-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700"
+                        onClick={() => setProofPayment(pay)}
+                        className={`h-8 px-2 rounded-lg border text-xs font-semibold flex items-center gap-1 ${
+                          (pay.proof_photo_count ?? 0) > 0
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                        }`}
+                        title={t('media.paymentProofTitle')}
                       >
-                        {t('ledger.voidBtn')}
+                        <Camera className="h-3.5 w-3.5 text-[#14532d]" />
+                        {(pay.proof_photo_count ?? 0) > 0 ? pay.proof_photo_count : t('media.proofBtn')}
                       </button>
-                    )}
+                      {!isVoided && (
+                        <button
+                          type="button"
+                          onClick={() => setVoidingPayment(pay)}
+                          className="h-8 px-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700"
+                        >
+                          {t('ledger.voidBtn')}
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {renderAllocationBreakdown(pay, pay.client_name)}
                 </li>
               );
             })}
@@ -531,6 +690,23 @@ export function LedgerView() {
           defaultCategory="payment_proof"
           lockPaymentProof
           onClose={() => setProofPayment(null)}
+          onChanged={() => {
+            void qc.invalidateQueries({ queryKey: ['ledger'] });
+          }}
+        />
+      )}
+
+      {jobPhotosTarget && (
+        <MediaModal
+          title={t('media.jobPhotosTitle')}
+          subtitle={jobPhotosTarget.subtitle}
+          jobId={jobPhotosTarget.jobId}
+          defaultCategory="after"
+          onClose={() => setJobPhotosTarget(null)}
+          onChanged={() => {
+            void qc.invalidateQueries({ queryKey: ['ledger'] });
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+          }}
         />
       )}
     </div>

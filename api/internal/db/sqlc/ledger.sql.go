@@ -903,6 +903,7 @@ func (q *Queries) ListClientBalances(ctx context.Context, organizationID uuid.UU
 const listClientJobsWithBilling = `-- name: ListClientJobsWithBilling :many
 SELECT
     j.id,
+    j.schedule_id,
     j.scheduled_date,
     j.status,
     j.is_waived,
@@ -916,10 +917,17 @@ SELECT
     vb.billable_cents::BIGINT AS billable_cents,
     vb.paid_cents::BIGINT AS paid_cents,
     vb.balance_due_cents::BIGINT AS balance_due_cents,
-    vb.payment_state::TEXT AS payment_state
+    vb.payment_state::TEXT AS payment_state,
+    COALESCE(
+        s.title,
+        (SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1),
+        ''
+    )::TEXT AS job_title,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.job_id = j.id AND ma.deleted_at IS NULL), 0)::INTEGER AS photo_count
 FROM jobs j
 JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
 JOIN v_job_billing vb ON vb.job_id = j.id
+LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = j.organization_id
 WHERE j.organization_id = $1 AND j.client_id = $2
 ORDER BY j.scheduled_date DESC, j.created_at DESC
 LIMIT 100
@@ -931,21 +939,24 @@ type ListClientJobsWithBillingParams struct {
 }
 
 type ListClientJobsWithBillingRow struct {
-	ID              uuid.UUID   `json:"id"`
-	ScheduledDate   pgtype.Date `json:"scheduled_date"`
-	Status          JobStatus   `json:"status"`
-	IsWaived        bool        `json:"is_waived"`
-	SubtotalCents   int64       `json:"subtotal_cents"`
-	TaxCents        int64       `json:"tax_cents"`
-	TotalCents      int64       `json:"total_cents"`
-	CompletedAt     *time.Time  `json:"completed_at"`
-	CompletionNotes *string     `json:"completion_notes"`
-	PropertyLabel   *string     `json:"property_label"`
-	AddressLine1    string      `json:"address_line1"`
-	BillableCents   int64       `json:"billable_cents"`
-	PaidCents       int64       `json:"paid_cents"`
-	BalanceDueCents int64       `json:"balance_due_cents"`
-	PaymentState    string      `json:"payment_state"`
+	ID              uuid.UUID     `json:"id"`
+	ScheduleID      uuid.NullUUID `json:"schedule_id"`
+	ScheduledDate   pgtype.Date   `json:"scheduled_date"`
+	Status          JobStatus     `json:"status"`
+	IsWaived        bool          `json:"is_waived"`
+	SubtotalCents   int64         `json:"subtotal_cents"`
+	TaxCents        int64         `json:"tax_cents"`
+	TotalCents      int64         `json:"total_cents"`
+	CompletedAt     *time.Time    `json:"completed_at"`
+	CompletionNotes *string       `json:"completion_notes"`
+	PropertyLabel   *string       `json:"property_label"`
+	AddressLine1    string        `json:"address_line1"`
+	BillableCents   int64         `json:"billable_cents"`
+	PaidCents       int64         `json:"paid_cents"`
+	BalanceDueCents int64         `json:"balance_due_cents"`
+	PaymentState    string        `json:"payment_state"`
+	JobTitle        string        `json:"job_title"`
+	PhotoCount      int32         `json:"photo_count"`
 }
 
 func (q *Queries) ListClientJobsWithBilling(ctx context.Context, arg ListClientJobsWithBillingParams) ([]ListClientJobsWithBillingRow, error) {
@@ -959,6 +970,7 @@ func (q *Queries) ListClientJobsWithBilling(ctx context.Context, arg ListClientJ
 		var i ListClientJobsWithBillingRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.ScheduleID,
 			&i.ScheduledDate,
 			&i.Status,
 			&i.IsWaived,
@@ -973,6 +985,8 @@ func (q *Queries) ListClientJobsWithBilling(ctx context.Context, arg ListClientJ
 			&i.PaidCents,
 			&i.BalanceDueCents,
 			&i.PaymentState,
+			&i.JobTitle,
+			&i.PhotoCount,
 		); err != nil {
 			return nil, err
 		}
@@ -987,7 +1001,8 @@ func (q *Queries) ListClientJobsWithBilling(ctx context.Context, arg ListClientJ
 const listClientPayments = `-- name: ListClientPayments :many
 SELECT
     p.id, p.organization_id, p.client_id, p.amount_cents, p.method, p.reference_number, p.received_at, p.notes, p.status, p.voided_at, p.voided_by_user_id, p.void_reason, p.recorded_by_user_id, p.created_at,
-    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents
+    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.payment_id = p.id AND ma.deleted_at IS NULL), 0)::INTEGER AS proof_photo_count
 FROM payments p
 LEFT JOIN payment_allocations pa ON pa.payment_id = p.id
 WHERE p.organization_id = $1 AND p.client_id = $2
@@ -1017,6 +1032,7 @@ type ListClientPaymentsRow struct {
 	RecordedByUserID uuid.UUID     `json:"recorded_by_user_id"`
 	CreatedAt        time.Time     `json:"created_at"`
 	AllocatedCents   int64         `json:"allocated_cents"`
+	ProofPhotoCount  int32         `json:"proof_photo_count"`
 }
 
 func (q *Queries) ListClientPayments(ctx context.Context, arg ListClientPaymentsParams) ([]ListClientPaymentsRow, error) {
@@ -1044,6 +1060,7 @@ func (q *Queries) ListClientPayments(ctx context.Context, arg ListClientPayments
 			&i.RecordedByUserID,
 			&i.CreatedAt,
 			&i.AllocatedCents,
+			&i.ProofPhotoCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1122,6 +1139,77 @@ func (q *Queries) ListClientUnpaidJobsFIFO(ctx context.Context, arg ListClientUn
 	return items, nil
 }
 
+const listPaymentAllocationsWithJobs = `-- name: ListPaymentAllocationsWithJobs :many
+SELECT
+    pa.payment_id,
+    pa.job_id,
+    pa.amount_cents,
+    j.scheduled_date,
+    j.schedule_id,
+    p.label AS property_label,
+    p.address_line1,
+    COALESCE(
+        s.title,
+        (SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1),
+        ''
+    )::TEXT AS job_title,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.job_id = j.id AND ma.deleted_at IS NULL), 0)::INTEGER AS photo_count
+FROM payment_allocations pa
+JOIN jobs j ON j.id = pa.job_id AND j.organization_id = pa.organization_id
+JOIN properties p ON p.id = j.property_id AND p.organization_id = pa.organization_id
+LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = j.organization_id
+WHERE pa.organization_id = $1
+  AND pa.payment_id = ANY($2::UUID[])
+ORDER BY j.scheduled_date DESC, pa.created_at ASC
+`
+
+type ListPaymentAllocationsWithJobsParams struct {
+	OrganizationID uuid.UUID   `json:"organization_id"`
+	PaymentIds     []uuid.UUID `json:"payment_ids"`
+}
+
+type ListPaymentAllocationsWithJobsRow struct {
+	PaymentID     uuid.UUID     `json:"payment_id"`
+	JobID         uuid.UUID     `json:"job_id"`
+	AmountCents   int64         `json:"amount_cents"`
+	ScheduledDate pgtype.Date   `json:"scheduled_date"`
+	ScheduleID    uuid.NullUUID `json:"schedule_id"`
+	PropertyLabel *string       `json:"property_label"`
+	AddressLine1  string        `json:"address_line1"`
+	JobTitle      string        `json:"job_title"`
+	PhotoCount    int32         `json:"photo_count"`
+}
+
+func (q *Queries) ListPaymentAllocationsWithJobs(ctx context.Context, arg ListPaymentAllocationsWithJobsParams) ([]ListPaymentAllocationsWithJobsRow, error) {
+	rows, err := q.db.Query(ctx, listPaymentAllocationsWithJobs, arg.OrganizationID, arg.PaymentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPaymentAllocationsWithJobsRow{}
+	for rows.Next() {
+		var i ListPaymentAllocationsWithJobsRow
+		if err := rows.Scan(
+			&i.PaymentID,
+			&i.JobID,
+			&i.AmountCents,
+			&i.ScheduledDate,
+			&i.ScheduleID,
+			&i.PropertyLabel,
+			&i.AddressLine1,
+			&i.JobTitle,
+			&i.PhotoCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingImportResolutions = `-- name: ListPendingImportResolutions :many
 SELECT id, organization_id, source_filename, row_number, status, raw_row, parsed_draft, error_reasons, resolved_client_id, resolved_property_id, created_by_user_id, resolved_at, created_at FROM import_resolution_items
 WHERE organization_id = $1 AND status = 'pending'
@@ -1167,7 +1255,8 @@ const listRecentOrgPayments = `-- name: ListRecentOrgPayments :many
 SELECT
     p.id, p.organization_id, p.client_id, p.amount_cents, p.method, p.reference_number, p.received_at, p.notes, p.status, p.voided_at, p.voided_by_user_id, p.void_reason, p.recorded_by_user_id, p.created_at,
     c.full_name AS client_name,
-    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents
+    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.payment_id = p.id AND ma.deleted_at IS NULL), 0)::INTEGER AS proof_photo_count
 FROM payments p
 JOIN clients c ON c.id = p.client_id AND c.organization_id = p.organization_id
 LEFT JOIN payment_allocations pa ON pa.payment_id = p.id
@@ -1194,6 +1283,7 @@ type ListRecentOrgPaymentsRow struct {
 	CreatedAt        time.Time     `json:"created_at"`
 	ClientName       string        `json:"client_name"`
 	AllocatedCents   int64         `json:"allocated_cents"`
+	ProofPhotoCount  int32         `json:"proof_photo_count"`
 }
 
 func (q *Queries) ListRecentOrgPayments(ctx context.Context, organizationID uuid.UUID) ([]ListRecentOrgPaymentsRow, error) {
@@ -1222,6 +1312,7 @@ func (q *Queries) ListRecentOrgPayments(ctx context.Context, organizationID uuid
 			&i.CreatedAt,
 			&i.ClientName,
 			&i.AllocatedCents,
+			&i.ProofPhotoCount,
 		); err != nil {
 			return nil, err
 		}

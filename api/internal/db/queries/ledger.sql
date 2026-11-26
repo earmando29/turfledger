@@ -88,6 +88,7 @@ WHERE organization_id = $1 AND job_id = $2;
 -- name: ListClientJobsWithBilling :many
 SELECT
     j.id,
+    j.schedule_id,
     j.scheduled_date,
     j.status,
     j.is_waived,
@@ -101,10 +102,17 @@ SELECT
     vb.billable_cents::BIGINT AS billable_cents,
     vb.paid_cents::BIGINT AS paid_cents,
     vb.balance_due_cents::BIGINT AS balance_due_cents,
-    vb.payment_state::TEXT AS payment_state
+    vb.payment_state::TEXT AS payment_state,
+    COALESCE(
+        s.title,
+        (SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1),
+        ''
+    )::TEXT AS job_title,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.job_id = j.id AND ma.deleted_at IS NULL), 0)::INTEGER AS photo_count
 FROM jobs j
 JOIN properties p ON p.id = j.property_id AND p.organization_id = j.organization_id
 JOIN v_job_billing vb ON vb.job_id = j.id
+LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = j.organization_id
 WHERE j.organization_id = $1 AND j.client_id = $2
 ORDER BY j.scheduled_date DESC, j.created_at DESC
 LIMIT 100;
@@ -112,7 +120,8 @@ LIMIT 100;
 -- name: ListClientPayments :many
 SELECT
     p.*,
-    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents
+    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.payment_id = p.id AND ma.deleted_at IS NULL), 0)::INTEGER AS proof_photo_count
 FROM payments p
 LEFT JOIN payment_allocations pa ON pa.payment_id = p.id
 WHERE p.organization_id = $1 AND p.client_id = $2
@@ -124,7 +133,8 @@ LIMIT 100;
 SELECT
     p.*,
     c.full_name AS client_name,
-    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents
+    COALESCE(SUM(pa.amount_cents), 0)::BIGINT AS allocated_cents,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.payment_id = p.id AND ma.deleted_at IS NULL), 0)::INTEGER AS proof_photo_count
 FROM payments p
 JOIN clients c ON c.id = p.client_id AND c.organization_id = p.organization_id
 LEFT JOIN payment_allocations pa ON pa.payment_id = p.id
@@ -132,6 +142,29 @@ WHERE p.organization_id = $1
 GROUP BY p.id, c.full_name
 ORDER BY p.received_at DESC, p.created_at DESC
 LIMIT 50;
+
+-- name: ListPaymentAllocationsWithJobs :many
+SELECT
+    pa.payment_id,
+    pa.job_id,
+    pa.amount_cents,
+    j.scheduled_date,
+    j.schedule_id,
+    p.label AS property_label,
+    p.address_line1,
+    COALESCE(
+        s.title,
+        (SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1),
+        ''
+    )::TEXT AS job_title,
+    COALESCE((SELECT COUNT(*) FROM media_attachments ma WHERE ma.job_id = j.id AND ma.deleted_at IS NULL), 0)::INTEGER AS photo_count
+FROM payment_allocations pa
+JOIN jobs j ON j.id = pa.job_id AND j.organization_id = pa.organization_id
+JOIN properties p ON p.id = j.property_id AND p.organization_id = pa.organization_id
+LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = j.organization_id
+WHERE pa.organization_id = $1
+  AND pa.payment_id = ANY(sqlc.arg(payment_ids)::UUID[])
+ORDER BY j.scheduled_date DESC, pa.created_at ASC;
 
 -- name: ListClientBalances :many
 WITH billed AS (

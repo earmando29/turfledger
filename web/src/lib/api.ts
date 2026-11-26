@@ -312,6 +312,17 @@ export interface ClientBalanceItem {
   oldest_unpaid_date?: string | null;
 }
 
+export interface PaymentAllocationDetail {
+  job_id: string;
+  amount_cents: number;
+  scheduled_date: string;
+  is_recurring: boolean;
+  job_title: string;
+  property_label?: string | null;
+  address_line1: string;
+  photo_count: number;
+}
+
 export interface PaymentRecord {
   id: string;
   client_id: string;
@@ -325,6 +336,8 @@ export interface PaymentRecord {
   status: 'posted' | 'voided';
   voided_at?: string | null;
   void_reason?: string | null;
+  proof_photo_count?: number;
+  allocations?: PaymentAllocationDetail[];
 }
 
 export interface LedgerDashboardResponse {
@@ -361,6 +374,7 @@ export interface ClientLedgerResponse {
   unpaid_jobs: UnpaidJobItem[];
   jobs: Array<{
     id: string;
+    schedule_id?: string | null;
     scheduled_date: string;
     status: JobStatus;
     total_cents: number;
@@ -369,6 +383,8 @@ export interface ClientLedgerResponse {
     paid_cents: number;
     balance_due_cents: number;
     payment_state: PaymentState;
+    job_title?: string;
+    photo_count?: number;
   }>;
   payments: PaymentRecord[];
 }

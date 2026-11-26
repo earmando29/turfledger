@@ -404,6 +404,8 @@ const en = {
   'ledger.billedHistory': 'Billed Cuts',
   'ledger.paymentHistory': 'Payments',
   'ledger.noPaymentsYet': 'No payments recorded yet.',
+  'ledger.paidForLabel': 'Paid for',
+  'ledger.appliedToCredit': 'Account credit',
 
   // Per-Org Backup & Restore
   'backup.title': 'Organization Data Backup & Restore',
@@ -843,6 +845,8 @@ const es: Record<TranslationKey, string> = {
   'ledger.billedHistory': 'Cortes facturados',
   'ledger.paymentHistory': 'Pagos',
   'ledger.noPaymentsYet': 'Aún no hay pagos registrados.',
+  'ledger.paidForLabel': 'Pago por',
+  'ledger.appliedToCredit': 'Crédito a favor',
 
   // Per-Org Backup & Restore
   'backup.title': 'Respaldo y restauración del negocio',
