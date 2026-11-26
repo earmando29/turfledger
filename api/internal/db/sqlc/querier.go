@@ -99,6 +99,7 @@ type Querier interface {
 	// PROPERTIES (MULTI-PROPERTY PER CLIENT)
 	// ============================================================
 	ListPropertiesByClient(ctx context.Context, arg ListPropertiesByClientParams) ([]Property, error)
+	ListPropertiesMissingCoords(ctx context.Context, arg ListPropertiesMissingCoordsParams) ([]ListPropertiesMissingCoordsRow, error)
 	ListRecentAuditLogs(ctx context.Context, arg ListRecentAuditLogsParams) ([]AuditLog, error)
 	ListRecentOrgPayments(ctx context.Context, organizationID uuid.UUID) ([]ListRecentOrgPaymentsRow, error)
 	ListScheduledJobsForDate(ctx context.Context, arg ListScheduledJobsForDateParams) ([]ListScheduledJobsForDateRow, error)
@@ -127,6 +128,7 @@ type Querier interface {
 	UpdateJobStatus(ctx context.Context, arg UpdateJobStatusParams) (Job, error)
 	UpdateJobTotals(ctx context.Context, arg UpdateJobTotalsParams) (Job, error)
 	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)
+	UpdatePropertyCoords(ctx context.Context, arg UpdatePropertyCoordsParams) error
 	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (ServiceSchedule, error)
 	UpdateServiceCatalogItem(ctx context.Context, arg UpdateServiceCatalogItemParams) (ServiceCatalog, error)
 	VoidPayment(ctx context.Context, arg VoidPaymentParams) (Payment, error)
