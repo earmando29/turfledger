@@ -358,6 +358,17 @@ const en = {
   'oneOff.presetYardCleanup': 'Spring / Fall Yard Cleanup',
   'oneOff.presetWeedBeds': 'Weed Control & Flower Beds',
   'oneOff.presetStormDebris': 'Storm Debris Removal',
+
+  // Grouped House Stop Card
+  'house.housesWord': 'houses',
+  'house.houseSingular': 'house',
+  'house.tasksAtHouse': 'Tasks for this visit',
+  'house.completeAll': 'Complete All',
+  'house.payAll': 'Pay All',
+  'house.markAllCompletedToo': 'Also mark all scheduled tasks at this house Completed',
+  'house.oneOffCountSingular': 'One-Off',
+  'house.oneOffCountPlural': 'One-Offs',
+  'house.allPaid': 'All Paid',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -716,6 +727,17 @@ const es: Record<TranslationKey, string> = {
   'oneOff.presetYardCleanup': 'Limpieza general de patio',
   'oneOff.presetWeedBeds': 'Deshierbe de jardines y camas',
   'oneOff.presetStormDebris': 'Limpieza de ramas / tormenta',
+
+  // Grouped House Stop Card
+  'house.housesWord': 'casas',
+  'house.houseSingular': 'casa',
+  'house.tasksAtHouse': 'Trabajos en esta visita',
+  'house.completeAll': 'Completar todo',
+  'house.payAll': 'Pagar todo',
+  'house.markAllCompletedToo': 'También marcar todos los trabajos pendientes de esta casa como Completados',
+  'house.oneOffCountSingular': 'Trabajo único',
+  'house.oneOffCountPlural': 'Trabajos únicos',
+  'house.allPaid': 'Todo pagado',
 };
 
 const dictionaries: Record<Locale, Record<TranslationKey, string>> = { en, es };

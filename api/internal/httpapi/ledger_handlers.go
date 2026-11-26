@@ -395,6 +395,7 @@ type recordPaymentRequest struct {
 	ClientID        string                   `json:"client_id"`
 	JobID           string                   `json:"job_id"` // Convenience for 1-tap Paid on route cards
 	MarkCompleted   bool                     `json:"mark_completed"`
+	CompleteJobIDs  []string                 `json:"complete_job_ids"` // Convenience for multi-task "Pay All" on a grouped house card
 	AmountCents     int64                    `json:"amount_cents"`
 	Method          string                   `json:"method"`
 	ReferenceNumber string                   `json:"reference_number"`
@@ -507,6 +508,45 @@ func (s *Server) handleRecordPayment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		clientID = cid
+	}
+
+	// If paying multiple jobs at one house ("Pay All"), optionally complete each specified job atomically.
+	for _, rawJID := range req.CompleteJobIDs {
+		jid, err := uuid.Parse(rawJID)
+		if err != nil {
+			continue
+		}
+		job, err := q.GetJobByID(r.Context(), sqlc.GetJobByIDParams{
+			OrganizationID: p.OrganizationID,
+			ID:             jid,
+		})
+		if err != nil || job.ClientID != clientID || job.Status == sqlc.JobStatusCompleted {
+			continue
+		}
+		now := time.Now().UTC()
+		if _, err := q.UpdateJobStatus(r.Context(), sqlc.UpdateJobStatusParams{
+			OrganizationID:    p.OrganizationID,
+			ID:                job.ID,
+			Status:            sqlc.JobStatusCompleted,
+			IsWaived:          false,
+			CompletionNotes:   job.CompletionNotes,
+			CompletedAt:       &now,
+			CompletedByUserID: uuid.NullUUID{UUID: p.UserID, Valid: true},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to mark house job completed")
+			return
+		}
+		_ = audit.Record(r.Context(), q, audit.Entry{
+			OrganizationID: p.OrganizationID,
+			ActorUserID:    uuid.NullUUID{UUID: p.UserID, Valid: true},
+			ActorRole:      string(p.Role),
+			EntityType:     "job",
+			EntityID:       job.ID,
+			Action:         "job.status_completed",
+			Before:         map[string]any{"status": job.Status},
+			After:          map[string]any{"status": "completed", "via": "house_pay_all"},
+			IPAddress:      ClientIP(r, s.cfg.TrustedProxies),
+		})
 	}
 
 	payment, err := q.CreatePayment(r.Context(), sqlc.CreatePaymentParams{

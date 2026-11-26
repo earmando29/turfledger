@@ -626,6 +626,7 @@ export const api = {
     client_id?: string;
     job_id?: string;
     mark_completed?: boolean;
+    complete_job_ids?: string[];
     amount_cents: number;
     method: PaymentMethod;
     reference_number?: string;

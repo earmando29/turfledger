@@ -110,12 +110,12 @@ export function ScheduleView() {
     queryFn: api.listSchedules,
   });
 
-  const jobsByDate = new Map<string, RouteJobItem[]>();
+  const houseCountByDate = new Map<string, Set<string>>();
   for (const job of weekJobsQuery.data?.items ?? []) {
     const key = job.scheduled_date.slice(0, 10);
-    const list = jobsByDate.get(key) ?? [];
-    list.push(job);
-    jobsByDate.set(key, list);
+    const set = houseCountByDate.get(key) ?? new Set<string>();
+    set.add(job.property_id);
+    houseCountByDate.set(key, set);
   }
 
   const cadenceLabel = (rule: ScheduleListItem) => {
@@ -219,7 +219,7 @@ export function ScheduleView() {
 
             <div className="grid grid-cols-7 gap-1.5">
               {weekDays.map((iso, idx) => {
-                const count = jobsByDate.get(iso)?.length ?? 0;
+                const count = houseCountByDate.get(iso)?.size ?? 0;
                 const active = iso === selectedDayISO;
                 const isToday = iso === todayISO;
                 const dayNum = Number(iso.slice(8, 10));
@@ -341,6 +341,69 @@ export function ScheduleView() {
 // SHARED DAY ROUTE BOARD (TODAY & SELECTED WEEKDAY)
 // ============================================================
 
+interface HouseStopGroup {
+  propertyId: string;
+  primary: RouteJobItem;
+  jobs: RouteJobItem[];
+  totalCents: number;
+  unpaidJobs: RouteJobItem[];
+  scheduledJobs: RouteJobItem[];
+  lawnCareJobs: RouteJobItem[];
+  oneOffJobs: RouteJobItem[];
+  allCompleted: boolean;
+  allPaid: boolean;
+  allCancelledOrSkipped: boolean;
+}
+
+function groupJobsByHouse(items: RouteJobItem[]): HouseStopGroup[] {
+  const map = new Map<string, RouteJobItem[]>();
+  const order: string[] = [];
+  for (const job of items) {
+    let list = map.get(job.property_id);
+    if (!list) {
+      list = [];
+      map.set(job.property_id, list);
+      order.push(job.property_id);
+    }
+    list.push(job);
+  }
+
+  return order.map((propertyId) => {
+    const raw = map.get(propertyId)!;
+    // Show Recurring Lawn Care first, then One-Off Jobs
+    const jobs = [...raw].sort((a, b) => {
+      const aOneOff = a.schedule_id ? 0 : 1;
+      const bOneOff = b.schedule_id ? 0 : 1;
+      if (aOneOff !== bOneOff) return aOneOff - bOneOff;
+      return a.route_order - b.route_order;
+    });
+    const billableJobs = jobs.filter((j) => j.status !== 'cancelled' && j.status !== 'skipped');
+    const totalCents = billableJobs.reduce((acc, j) => acc + j.total_cents, 0);
+    const scheduledJobs = jobs.filter((j) => j.status === 'scheduled');
+    const unpaidJobs = billableJobs.filter((j) => j.payment_state !== 'paid');
+    const lawnCareJobs = jobs.filter((j) => Boolean(j.schedule_id));
+    const oneOffJobs = jobs.filter((j) => !j.schedule_id);
+    const allCompleted =
+      billableJobs.length > 0 && billableJobs.every((j) => j.status === 'completed');
+    const allPaid = billableJobs.length > 0 && unpaidJobs.length === 0;
+    const allCancelledOrSkipped = billableJobs.length === 0;
+
+    return {
+      propertyId,
+      primary: jobs[0],
+      jobs,
+      totalCents,
+      unpaidJobs,
+      scheduledJobs,
+      lawnCareJobs,
+      oneOffJobs,
+      allCompleted,
+      allPaid,
+      allCancelledOrSkipped,
+    };
+  });
+}
+
 function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean }) {
   const qc = useQueryClient();
   const { t, locale } = useI18n();
@@ -349,15 +412,16 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
   const [showOneOffModal, setShowOneOffModal] = useState(false);
   const [reschedulingJob, setReschedulingJob] = useState<RouteJobItem | null>(null);
   const [quickPayJob, setQuickPayJob] = useState<RouteJobItem | null>(null);
+  const [quickPayHouse, setQuickPayHouse] = useState<HouseStopGroup | null>(null);
   const [addOnsJob, setAddOnsJob] = useState<RouteJobItem | null>(null);
-  const [draggedJobId, setDraggedJobId] = useState<string | null>(null);
+  const [draggedPropId, setDraggedPropId] = useState<string | null>(null);
   const [copiedGateId, setCopiedGateId] = useState<string | null>(null);
   const [receiptToastId, setReceiptToastId] = useState<string | null>(null);
 
   // Battery-safe on-demand "Near Me" pull-to-top state (only updates on user tap!)
   const [locatingNearest, setLocatingNearest] = useState(false);
-  const [nearestJobId, setNearestJobId] = useState<string | null>(null);
-  const [distancesByJob, setDistancesByJob] = useState<Record<string, number>>({});
+  const [nearestPropId, setNearestPropId] = useState<string | null>(null);
+  const [distancesByProp, setDistancesByProp] = useState<Record<string, number>>({});
   const [nearMeHint, setNearMeHint] = useState<string | null>(null);
 
   const jobsQuery = useQuery({
@@ -379,6 +443,20 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
     },
   });
 
+  const completeAllHouseMutation = useMutation({
+    mutationFn: async (jobs: RouteJobItem[]) => {
+      for (const j of jobs) {
+        if (j.status === 'scheduled') {
+          await api.updateJobStatus(j.id, { status: 'completed' });
+        }
+      }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+      void qc.invalidateQueries({ queryKey: ['ledger'] });
+    },
+  });
+
   const reorderMutation = useMutation({
     mutationFn: (orderedIds: string[]) => api.reorderRoute(dateISO, orderedIds),
     onSuccess: () => {
@@ -387,36 +465,36 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
   });
 
   const rawItems = jobsQuery.data?.items ?? [];
-  // If user tapped "Near Me", elevate that closest house to the top without mutating saved route order
-  const items =
-    nearestJobId && rawItems.some((j) => j.id === nearestJobId)
+  const rawHouses = groupJobsByHouse(rawItems);
+
+  // If user tapped "Near Me", elevate the closest house (all its tasks) to the top without mutating saved route order
+  const houses =
+    nearestPropId && rawHouses.some((h) => h.propertyId === nearestPropId)
       ? [
-          ...rawItems.filter((j) => j.id === nearestJobId),
-          ...rawItems.filter((j) => j.id !== nearestJobId),
+          ...rawHouses.filter((h) => h.propertyId === nearestPropId),
+          ...rawHouses.filter((h) => h.propertyId !== nearestPropId),
         ]
-      : rawItems;
+      : rawHouses;
 
   const scheduledStops = rawItems.filter((j) => j.status === 'scheduled');
-  const completedCount = rawItems.filter((j) => j.status === 'completed').length;
+  const completedHouseCount = rawHouses.filter((h) => h.allCompleted).length;
   const remainingScheduled = scheduledStops.length;
-  const totalDayCents = rawItems
-    .filter((j) => j.status !== 'cancelled' && j.status !== 'skipped')
-    .reduce((acc, j) => acc + j.total_cents, 0);
-  const progressPct = rawItems.length > 0 ? Math.round((completedCount / rawItems.length) * 100) : 0;
+  const totalDayCents = rawHouses.reduce((acc, h) => acc + h.totalCents, 0);
+  const progressPct =
+    rawHouses.length > 0 ? Math.round((completedHouseCount / rawHouses.length) * 100) : 0;
 
-  // Show undo banner for recent non-reverted rain pushes touching this day (or latest push on Today)
   const relevantBatches = (rainPushesQuery.data?.items ?? []).filter(
     (b) => b.from_date === dateISO || b.to_date === dateISO || isToday,
   );
 
-  // One-shot battery-friendly proximity pull-to-top
+  // One-shot battery-friendly proximity pull-to-top by house
   function handleNearMeRefresh() {
     setNearMeHint(null);
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setNearMeHint(t('route.noCoordsHint'));
       return;
     }
-    const candidates = rawItems.filter((j) => j.lat != null && j.lng != null);
+    const candidates = rawHouses.filter((h) => h.primary.lat != null && h.primary.lng != null);
     if (candidates.length === 0) {
       setNearMeHint(t('route.noCoordsHint'));
       return;
@@ -427,21 +505,20 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
         const uLat = pos.coords.latitude;
         const uLng = pos.coords.longitude;
         const distMap: Record<string, number> = {};
-        let bestId: string | null = null;
+        let bestPropId: string | null = null;
         let bestDist = Infinity;
 
-        for (const j of candidates) {
-          const miles = haversineMiles(uLat, uLng, j.lat!, j.lng!);
-          distMap[j.id] = miles;
-          // Prefer uncompleted jobs first when deciding who moves to top
-          const weight = j.status === 'scheduled' ? miles : miles + 1000;
+        for (const h of candidates) {
+          const miles = haversineMiles(uLat, uLng, h.primary.lat!, h.primary.lng!);
+          distMap[h.propertyId] = miles;
+          const weight = h.scheduledJobs.length > 0 ? miles : miles + 1000;
           if (weight < bestDist) {
             bestDist = weight;
-            bestId = j.id;
+            bestPropId = h.propertyId;
           }
         }
-        setDistancesByJob(distMap);
-        setNearestJobId(bestId);
+        setDistancesByProp(distMap);
+        setNearestPropId(bestPropId);
         setLocatingNearest(false);
       },
       () => {
@@ -451,56 +528,70 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
     );
   }
 
-  function moveJobOrder(index: number, direction: -1 | 1) {
+  function moveHouseOrder(index: number, direction: -1 | 1) {
     const target = index + direction;
-    if (target < 0 || target >= rawItems.length) return;
-    const next = [...rawItems];
+    if (target < 0 || target >= rawHouses.length) return;
+    const next = [...rawHouses];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
-    setNearestJobId(null);
-    reorderMutation.mutate(next.map((j) => j.id));
+    setNearestPropId(null);
+    reorderMutation.mutate(next.flatMap((h) => h.jobs.map((j) => j.id)));
   }
 
-  function handleDrop(targetId: string) {
-    if (!draggedJobId || draggedJobId === targetId) return;
-    const fromIdx = rawItems.findIndex((j) => j.id === draggedJobId);
-    const toIdx = rawItems.findIndex((j) => j.id === targetId);
-    setDraggedJobId(null);
+  function handleDropHouse(targetPropId: string) {
+    if (!draggedPropId || draggedPropId === targetPropId) return;
+    const fromIdx = rawHouses.findIndex((h) => h.propertyId === draggedPropId);
+    const toIdx = rawHouses.findIndex((h) => h.propertyId === targetPropId);
+    setDraggedPropId(null);
     if (fromIdx < 0 || toIdx < 0) return;
-    const next = [...rawItems];
+    const next = [...rawHouses];
     const [moved] = next.splice(fromIdx, 1);
     next.splice(toIdx, 0, moved);
-    setNearestJobId(null);
-    reorderMutation.mutate(next.map((j) => j.id));
+    setNearestPropId(null);
+    reorderMutation.mutate(next.flatMap((h) => h.jobs.map((j) => j.id)));
   }
 
-  async function copyGateCode(jobId: string, code: string) {
+  async function copyGateCode(propId: string, code: string) {
     try {
       await navigator.clipboard.writeText(code);
-      setCopiedGateId(jobId);
-      setTimeout(() => setCopiedGateId((prev) => (prev === jobId ? null : prev)), 1500);
+      setCopiedGateId(propId);
+      setTimeout(() => setCopiedGateId((prev) => (prev === propId ? null : prev)), 1500);
     } catch {
       // Ignore
     }
   }
 
-  async function handleShareReceipt(job: RouteJobItem) {
-    const paidText =
-      job.payment_state === 'paid'
-        ? locale === 'es'
-          ? 'PAGADO'
-          : 'PAID'
-        : `${locale === 'es' ? 'Saldo' : 'Balance Due'}: ${formatCents(job.balance_due_cents || job.total_cents)}`;
+  async function handleShareHouseReceipt(house: HouseStopGroup) {
+    const p = house.primary;
+    const lines = house.jobs
+      .filter((j) => j.status !== 'cancelled' && j.status !== 'skipped')
+      .map((j) => {
+        const label = j.schedule_id
+          ? j.schedule_title || t('jobType.lawnCare')
+          : j.primary_description || t('jobType.oneOff');
+        return `• ${label}: ${formatCents(j.total_cents)}`;
+      })
+      .join('\n');
+    const paidText = house.allPaid
+      ? locale === 'es'
+        ? 'PAGADO'
+        : 'PAID'
+      : `${locale === 'es' ? 'Saldo' : 'Balance Due'}: ${formatCents(
+          house.unpaidJobs.reduce((acc, j) => acc + (j.balance_due_cents || j.total_cents), 0),
+        )}`;
     const text =
       locale === 'es'
-        ? `Recibo de servicio — ${job.scheduled_date.slice(0, 10)}\nCliente: ${job.client_name}\nDirección: ${job.address_line1}, ${job.city}\nTotal: ${formatCents(job.total_cents)}\nEstado: ${paidText}`
-        : `Service Receipt — ${job.scheduled_date.slice(0, 10)}\nClient: ${job.client_name}\nProperty: ${job.address_line1}, ${job.city}\nTotal: ${formatCents(job.total_cents)}\nStatus: ${paidText}`;
+        ? `Recibo de servicio — ${p.scheduled_date.slice(0, 10)}\nCliente: ${p.client_name}\nDirección: ${p.address_line1}, ${p.city}\n${lines}\nTotal: ${formatCents(house.totalCents)}\nEstado: ${paidText}`
+        : `Service Receipt — ${p.scheduled_date.slice(0, 10)}\nClient: ${p.client_name}\nProperty: ${p.address_line1}, ${p.city}\n${lines}\nTotal: ${formatCents(house.totalCents)}\nStatus: ${paidText}`;
     try {
       await shareTextSummary('TurfLedger Receipt', text);
-      setReceiptToastId(job.id);
-      setTimeout(() => setReceiptToastId((prev) => (prev === job.id ? null : prev)), 1800);
+      setReceiptToastId(house.propertyId);
+      setTimeout(
+        () => setReceiptToastId((prev) => (prev === house.propertyId ? null : prev)),
+        1800,
+      );
     } catch {
-      // User dismissed share sheet
+      // Dismissed
     }
   }
 
@@ -518,6 +609,13 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
         return { label: t('route.statusScheduled'), cls: 'bg-slate-100 text-slate-800' };
     }
   };
+
+  const cadenceShortFor = (job: RouteJobItem) =>
+    job.recurrence_kind === 'biweekly'
+      ? t('sched.biweekly').split(' ')[0]
+      : job.recurrence_kind === 'monthly'
+        ? t('sched.monthly')
+        : t('sched.weekly');
 
   return (
     <div className="space-y-4">
@@ -554,14 +652,15 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
             </h2>
             <p className="text-xs text-slate-500">
               {isToday ? `${formatFullDay(dateISO, locale)} · ` : ''}
-              {completedCount}/{rawItems.length} {t('route.completedCount')} · {remainingScheduled}{' '}
-              {t('route.remainingCount')}
+              {completedHouseCount}/{rawHouses.length} {t('route.completedCount')} ·{' '}
+              {remainingScheduled} {t('route.remainingCount')}
             </p>
           </div>
           <div className="text-right">
             <div className="text-lg font-bold text-[#14532d]">{formatCents(totalDayCents)}</div>
             <div className="text-[11px] text-slate-500">
-              {rawItems.length} {t('sched.stopsWord')}
+              {rawHouses.length}{' '}
+              {rawHouses.length === 1 ? t('house.houseSingular') : t('house.housesWord')}
             </div>
           </div>
         </div>
@@ -577,7 +676,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={locatingNearest || rawItems.length === 0}
+            disabled={locatingNearest || rawHouses.length === 0}
             onClick={handleNearMeRefresh}
             className="h-11 px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
             title="One-shot GPS check (battery-safe)"
@@ -589,7 +688,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
           <button
             type="button"
             onClick={() => setShowOneOffModal(true)}
-            className="flex-1 min-w-[125px] h-11 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+            className="flex-1 min-w-[125px] h-11 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-sm font-semibold flex items-center justify-center gap-1.5"
           >
             <Plus className="h-4 w-4" />
             {t('route.oneOffJob')}
@@ -607,7 +706,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
           )}
         </div>
 
-        {nearestJobId && (
+        {nearestPropId && (
           <div className="flex items-center justify-between rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-950">
             <span className="font-semibold flex items-center gap-1.5">
               <LocateFixed className="h-3.5 w-3.5 text-emerald-700" />
@@ -616,8 +715,8 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
             <button
               type="button"
               onClick={() => {
-                setNearestJobId(null);
-                setDistancesByJob({});
+                setNearestPropId(null);
+                setDistancesByProp({});
               }}
               className="font-bold text-[#14532d] hover:underline"
             >
@@ -633,101 +732,106 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
         )}
       </div>
 
-      {/* Stop Cards */}
+      {/* ONE CARD PER HOUSE */}
       {jobsQuery.isLoading ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
           {t('route.loading')}
         </div>
-      ) : items.length === 0 ? (
+      ) : houses.length === 0 ? (
         <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
           <p className="font-semibold text-slate-800">{t('route.emptyDayTitle')}</p>
           <p className="text-sm text-slate-500">{t('route.emptyDayBody')}</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {items.map((job, idx) => {
+          {houses.map((house, idx) => {
+            const p = house.primary;
             const fullAddress = [
-              job.address_line1,
-              job.address_line2,
-              `${job.city}, ${job.state} ${job.postal_code}`,
+              p.address_line1,
+              p.address_line2,
+              `${p.city}, ${p.state} ${p.postal_code}`,
             ]
               .filter(Boolean)
               .join(', ');
-            const badge = jobStatusBadge(job.status);
-            const isCompleted = job.status === 'completed';
-            const isPaid = job.payment_state === 'paid';
-            const isOneOff = !job.schedule_id;
-            const extraCount = Math.max((job.line_item_count ?? 1) - 1, 0);
-            const distMiles = distancesByJob[job.id];
-            const isPinnedNearest = job.id === nearestJobId;
-
-            const cadenceShort =
-              job.recurrence_kind === 'biweekly'
-                ? t('sched.biweekly').split(' ')[0]
-                : job.recurrence_kind === 'monthly'
-                  ? t('sched.monthly')
-                  : t('sched.weekly');
+            const isMultiTask = house.jobs.length > 1;
+            const onlyJob = house.jobs[0];
+            const distMiles = distancesByProp[house.propertyId];
+            const isPinnedNearest = house.propertyId === nearestPropId;
+            const totalExtras = house.jobs.reduce(
+              (acc, j) => acc + Math.max((j.line_item_count ?? 1) - 1, 0),
+              0,
+            );
+            const isPureOneOffHouse = house.lawnCareJobs.length === 0 && house.oneOffJobs.length > 0;
 
             return (
               <div
-                key={job.id}
+                key={house.propertyId}
                 draggable
-                onDragStart={() => setDraggedJobId(job.id)}
+                onDragStart={() => setDraggedPropId(house.propertyId)}
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={() => handleDrop(job.id)}
+                onDrop={() => handleDropHouse(house.propertyId)}
                 className={`rounded-2xl border border-l-4 p-4 space-y-3 transition ${
-                  isOneOff ? 'border-l-violet-600' : 'border-l-[#15803d]'
+                  isPureOneOffHouse ? 'border-l-violet-600' : 'border-l-[#15803d]'
                 } ${
                   isPinnedNearest
                     ? 'bg-white border-2 border-emerald-500 shadow-sm'
-                    : isCompleted
+                    : house.allCompleted
                       ? 'bg-emerald-50/40 border-emerald-200'
-                      : job.status === 'cancelled' || job.status === 'skipped'
+                      : house.allCancelledOrSkipped
                         ? 'bg-slate-50 border-slate-200 opacity-75'
                         : 'bg-white border-slate-200 shadow-xs'
                 }`}
               >
-                {/* Job Type Banner Row: Recurring Lawn Care vs One-Off Job vs +Extras */}
+                {/* Top Summary Badges for This House */}
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {isOneOff ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 border border-violet-300 px-2.5 py-0.5 text-[11px] font-bold text-violet-900">
-                      <Sparkles className="h-3 w-3" />
-                      {t('jobType.oneOff')}
-                    </span>
-                  ) : (
+                  {house.lawnCareJobs.length > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
                       <Repeat className="h-3 w-3" />
-                      {t('jobType.lawnCare')} · {cadenceShort}
+                      {t('jobType.lawnCare')} · {cadenceShortFor(house.lawnCareJobs[0])}
                     </span>
                   )}
 
-                  {extraCount > 0 && (
+                  {house.oneOffJobs.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 border border-violet-300 px-2.5 py-0.5 text-[11px] font-bold text-violet-900">
+                      <Sparkles className="h-3 w-3" />
+                      {house.oneOffJobs.length === 1 && !isMultiTask
+                        ? t('jobType.oneOff')
+                        : `${house.oneOffJobs.length} ${
+                            house.oneOffJobs.length === 1
+                              ? t('house.oneOffCountSingular')
+                              : t('house.oneOffCountPlural')
+                          }`}
+                    </span>
+                  )}
+
+                  {totalExtras > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[11px] font-bold text-amber-950">
-                      <Receipt className="h-3 w-3" />+{extraCount}{' '}
-                      {extraCount === 1 ? t('jobType.extraSingular') : t('jobType.extraPlural')}
+                      <Receipt className="h-3 w-3" />+{totalExtras}{' '}
+                      {totalExtras === 1 ? t('jobType.extraSingular') : t('jobType.extraPlural')}
                     </span>
                   )}
 
-                  {isOneOff && job.primary_description && (
+                  {!isMultiTask && isPureOneOffHouse && onlyJob.primary_description && (
                     <span className="text-xs font-semibold text-violet-900 truncate">
-                      — {job.primary_description}
+                      — {onlyJob.primary_description}
                     </span>
                   )}
                 </div>
-                {/* Red Dog / Hazard Warning Banner */}
-                {(job.has_dog_warning || job.hazard_notes) && !isCompleted && (
+
+                {/* Single Red Dog / Hazard Warning Banner for This House */}
+                {(p.has_dog_warning || p.hazard_notes) && !house.allCompleted && (
                   <div className="rounded-xl bg-red-50 border-2 border-red-300 px-3.5 py-2.5 flex items-start gap-2.5 text-red-950">
                     <AlertTriangle className="h-5 w-5 text-red-700 shrink-0 mt-0.5" />
                     <div className="text-sm leading-snug">
                       <span className="font-bold uppercase tracking-wide text-red-800">
-                        {job.has_dog_warning ? t('crm.dogHazardTitle') : t('crm.hazardTitle')}
+                        {p.has_dog_warning ? t('crm.dogHazardTitle') : t('crm.hazardTitle')}
                       </span>
-                      {job.hazard_notes && <p className="mt-0.5">{job.hazard_notes}</p>}
+                      {p.hazard_notes && <p className="mt-0.5">{p.hazard_notes}</p>}
                     </div>
                   </div>
                 )}
 
-                {/* Stop Header + Reorder Arrows */}
+                {/* House Header + Combined Total + Whole-House Reorder */}
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <div className="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
@@ -738,18 +842,19 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-bold text-base text-[#0f1f17]">{job.client_name}</span>
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                        {isPaid && (
-                          <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-[11px] font-bold">
-                            {t('route.paidBadge')} ✓
+                        <span className="font-bold text-base text-[#0f1f17]">{p.client_name}</span>
+                        {!isMultiTask && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                              jobStatusBadge(onlyJob.status).cls
+                            }`}
+                          >
+                            {jobStatusBadge(onlyJob.status).label}
                           </span>
                         )}
-                        {job.payment_state === 'partial' && (
-                          <span className="rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-[11px] font-bold">
-                            {t('route.partialBadge')} ({formatCents(job.balance_due_cents)})
+                        {house.allPaid && (
+                          <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-[11px] font-bold">
+                            {isMultiTask ? t('house.allPaid') : t('route.paidBadge')} ✓
                           </span>
                         )}
                         {distMiles !== undefined && (
@@ -759,7 +864,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                         )}
                       </div>
                       <p className="text-sm text-slate-600">
-                        {job.property_label ? `${job.property_label} · ` : ''}
+                        {p.property_label ? `${p.property_label} · ` : ''}
                         {fullAddress}
                       </p>
                     </div>
@@ -768,14 +873,14 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                   <div className="flex items-center gap-1 shrink-0">
                     <div className="text-right mr-1">
                       <div className="text-base font-bold text-[#14532d]">
-                        {formatCents(job.total_cents)}
+                        {formatCents(house.totalCents)}
                       </div>
                     </div>
                     <div className="flex flex-col gap-0.5">
                       <button
                         type="button"
-                        disabled={idx === 0 || Boolean(nearestJobId)}
-                        onClick={() => moveJobOrder(idx, -1)}
+                        disabled={idx === 0 || Boolean(nearestPropId)}
+                        onClick={() => moveHouseOrder(idx, -1)}
                         className="h-6 w-7 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center disabled:opacity-30"
                         aria-label={t('route.moveUp')}
                       >
@@ -783,8 +888,8 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                       </button>
                       <button
                         type="button"
-                        disabled={idx === items.length - 1 || Boolean(nearestJobId)}
-                        onClick={() => moveJobOrder(idx, 1)}
+                        disabled={idx === houses.length - 1 || Boolean(nearestPropId)}
+                        onClick={() => moveHouseOrder(idx, 1)}
                         className="h-6 w-7 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center disabled:opacity-30"
                         aria-label={t('route.moveDown')}
                       >
@@ -794,95 +899,47 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                   </div>
                 </div>
 
-                {/* Gate Code & Service Notes */}
-                {(job.gate_code || job.service_notes) && (
+                {/* Shared House Gate Code, Service Notes & Contact/Nav Bar */}
+                {(p.gate_code || p.service_notes) && (
                   <div className="space-y-1.5">
-                    {job.gate_code && (
+                    {p.gate_code && (
                       <button
                         type="button"
-                        onClick={() => void copyGateCode(job.id, job.gate_code!)}
+                        onClick={() => void copyGateCode(house.propertyId, p.gate_code!)}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 py-1 text-xs font-mono font-bold text-slate-900"
                       >
                         <KeyRound className="h-3.5 w-3.5 text-slate-700" />
-                        {t('crm.gatePrefix')}: {job.gate_code}
-                        {copiedGateId === job.id ? (
+                        {t('crm.gatePrefix')}: {p.gate_code}
+                        {copiedGateId === house.propertyId ? (
                           <Check className="h-3.5 w-3.5 text-emerald-700" />
                         ) : (
                           <Copy className="h-3 w-3 text-slate-500" />
                         )}
                       </button>
                     )}
-                    {job.service_notes && (
+                    {p.service_notes && (
                       <p className="text-xs sm:text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200">
-                        {job.service_notes}
+                        {p.service_notes}
                       </p>
                     )}
                   </div>
                 )}
 
-                {/* PRIMARY 2-BUTTON ACTION STRIP: COMPLETE + PAID */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  {job.status === 'scheduled' ? (
-                    <button
-                      type="button"
-                      disabled={statusMutation.isPending}
-                      onClick={() => statusMutation.mutate({ id: job.id, status: 'completed' })}
-                      className="h-12 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {t('route.completeBtn')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={statusMutation.isPending || isPaid}
-                      onClick={() => statusMutation.mutate({ id: job.id, status: 'scheduled' })}
-                      className="h-12 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      {t('route.reopenBtn')}
-                    </button>
-                  )}
-
-                  {isPaid ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleShareReceipt(job)}
-                      className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] text-sm font-bold flex items-center justify-center gap-1.5"
-                    >
-                      <Share2 className="h-4 w-4" />
-                      {receiptToastId === job.id
-                        ? t('route.receiptCopied')
-                        : t('route.shareReceiptBtn')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={job.status === 'cancelled' || job.status === 'skipped'}
-                      onClick={() => setQuickPayJob(job)}
-                      className="h-12 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-40"
-                    >
-                      <DollarSign className="h-4 w-4" />
-                      {t('route.paidBtn')}
-                    </button>
-                  )}
-                </div>
-
-                {/* Secondary Field Controls */}
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {/* Shared House Navigation / Call / SMS */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => openMapsNavigation(fullAddress, job.lat, job.lng)}
+                    onClick={() => openMapsNavigation(fullAddress, p.lat, p.lng)}
                     className="h-9 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532d] text-xs font-semibold flex items-center gap-1"
                   >
                     <Navigation className="h-3.5 w-3.5" />
                     {t('crm.navigate')}
                   </button>
-                  {job.client_phone && (
+                  {p.client_phone && (
                     <>
                       <button
                         type="button"
-                        onClick={() => openPhoneCall(job.client_phone!)}
+                        onClick={() => openPhoneCall(p.client_phone!)}
                         className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#14532d] flex items-center"
                         aria-label={t('crm.callClient')}
                       >
@@ -890,7 +947,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                       </button>
                       <button
                         type="button"
-                        onClick={() => openSMS(job.client_phone!)}
+                        onClick={() => openSMS(p.client_phone!)}
                         className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#14532d] flex items-center"
                         aria-label={t('crm.textSms')}
                       >
@@ -898,43 +955,305 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                       </button>
                     </>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setAddOnsJob(job)}
-                    className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1"
-                  >
-                    <Receipt className="h-3.5 w-3.5 text-emerald-700" />
-                    {t('route.addOnsBtn')}
-                  </button>
-                  {job.status === 'scheduled' && (
+                  {!isMultiTask && (
                     <>
                       <button
                         type="button"
-                        onClick={() => setReschedulingJob(job)}
-                        className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-sky-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                        onClick={() => setAddOnsJob(onlyJob)}
+                        className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1"
                       >
-                        <CalendarClock className="h-3.5 w-3.5 text-sky-700" />
-                        {t('route.rescheduleBtn')}
+                        <Receipt className="h-3.5 w-3.5 text-emerald-700" />
+                        {t('route.addOnsBtn')}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => statusMutation.mutate({ id: job.id, status: 'skipped' })}
-                        className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-amber-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
-                      >
-                        <SkipForward className="h-3.5 w-3.5 text-amber-700" />
-                        {t('route.skipBtn')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => statusMutation.mutate({ id: job.id, status: 'cancelled' })}
-                        className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-red-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
-                      >
-                        <XCircle className="h-3.5 w-3.5 text-red-700" />
-                        {t('route.cancelBtn')}
-                      </button>
+                      {onlyJob.status === 'scheduled' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setReschedulingJob(onlyJob)}
+                            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-sky-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                          >
+                            <CalendarClock className="h-3.5 w-3.5 text-sky-700" />
+                            {t('route.rescheduleBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              statusMutation.mutate({ id: onlyJob.id, status: 'skipped' })
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-amber-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                          >
+                            <SkipForward className="h-3.5 w-3.5 text-amber-700" />
+                            {t('route.skipBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              statusMutation.mutate({ id: onlyJob.id, status: 'cancelled' })
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-red-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                          >
+                            <XCircle className="h-3.5 w-3.5 text-red-700" />
+                            {t('route.cancelBtn')}
+                          </button>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
+
+                {/* MULTI-TASK BREAKDOWN: Individual controls per Lawn Care / One-Off Job */}
+                {isMultiTask && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200 overflow-hidden">
+                    <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 bg-slate-100/80">
+                      {t('house.tasksAtHouse')} ({house.jobs.length})
+                    </div>
+                    {house.jobs.map((task) => {
+                      const isTaskOneOff = !task.schedule_id;
+                      const taskBadge = jobStatusBadge(task.status);
+                      const isTaskPaid = task.payment_state === 'paid';
+                      const taskExtras = Math.max((task.line_item_count ?? 1) - 1, 0);
+                      const taskTitle = isTaskOneOff
+                        ? task.primary_description || t('jobType.oneOff')
+                        : task.schedule_title || `${t('jobType.lawnCare')} · ${cadenceShortFor(task)}`;
+
+                      return (
+                        <div key={task.id} className="p-3 bg-white space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    isTaskOneOff
+                                      ? 'bg-violet-100 text-violet-900'
+                                      : 'bg-emerald-50 text-emerald-900'
+                                  }`}
+                                >
+                                  {isTaskOneOff ? (
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                  ) : (
+                                    <Repeat className="h-2.5 w-2.5" />
+                                  )}
+                                  {isTaskOneOff ? t('jobType.oneOff') : t('jobType.lawnCare')}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${taskBadge.cls}`}
+                                >
+                                  {taskBadge.label}
+                                </span>
+                                {isTaskPaid && (
+                                  <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-[10px] font-bold">
+                                    {t('route.paidBadge')} ✓
+                                  </span>
+                                )}
+                                {taskExtras > 0 && (
+                                  <span className="rounded-full bg-amber-100 text-amber-950 px-1.5 py-0.5 text-[10px] font-bold">
+                                    +{taskExtras}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-sm font-semibold text-slate-900 truncate">
+                                {taskTitle}
+                              </div>
+                            </div>
+                            <div className="text-sm font-bold text-[#14532d] shrink-0">
+                              {formatCents(task.total_cents)}
+                            </div>
+                          </div>
+
+                          {/* Individual Task Actions: Complete, Paid, Move Day, Add-Ons, Skip/Cancel */}
+                          <div className="flex flex-wrap gap-1.5">
+                            {task.status === 'scheduled' ? (
+                              <button
+                                type="button"
+                                disabled={statusMutation.isPending}
+                                onClick={() =>
+                                  statusMutation.mutate({ id: task.id, status: 'completed' })
+                                }
+                                className="h-8 px-2.5 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold flex items-center gap-1"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                {t('route.completeBtn')}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={statusMutation.isPending || isTaskPaid}
+                                onClick={() =>
+                                  statusMutation.mutate({ id: task.id, status: 'scheduled' })
+                                }
+                                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                {t('route.reopenBtn')}
+                              </button>
+                            )}
+
+                            {!isTaskPaid &&
+                              task.status !== 'cancelled' &&
+                              task.status !== 'skipped' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setQuickPayJob(task)}
+                                  className="h-8 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1"
+                                >
+                                  <DollarSign className="h-3.5 w-3.5" />
+                                  {t('route.paidBtn')}
+                                </button>
+                              )}
+
+                            {task.status === 'scheduled' && (
+                              <button
+                                type="button"
+                                onClick={() => setReschedulingJob(task)}
+                                className="h-8 px-2.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold flex items-center gap-1"
+                              >
+                                <CalendarClock className="h-3.5 w-3.5" />
+                                {t('route.rescheduleBtn')}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setAddOnsJob(task)}
+                              className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1"
+                            >
+                              <Receipt className="h-3 w-3 text-emerald-700" />
+                              {t('route.addOnsBtn')}
+                            </button>
+
+                            {task.status === 'scheduled' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    statusMutation.mutate({ id: task.id, status: 'skipped' })
+                                  }
+                                  className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-amber-50 text-slate-600 text-xs font-semibold"
+                                  title={t('route.skipBtn')}
+                                >
+                                  <SkipForward className="h-3.5 w-3.5 text-amber-700" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    statusMutation.mutate({ id: task.id, status: 'cancelled' })
+                                  }
+                                  className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-red-50 text-slate-600 text-xs font-semibold"
+                                  title={t('route.cancelBtn')}
+                                >
+                                  <XCircle className="h-3.5 w-3.5 text-red-700" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* PRIMARY 2-BUTTON ACTION STRIP FOR THIS HOUSE: COMPLETE (ALL) + PAID (ALL) */}
+                {!isMultiTask ? (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {onlyJob.status === 'scheduled' ? (
+                      <button
+                        type="button"
+                        disabled={statusMutation.isPending}
+                        onClick={() =>
+                          statusMutation.mutate({ id: onlyJob.id, status: 'completed' })
+                        }
+                        className="h-12 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        {t('route.completeBtn')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={statusMutation.isPending || house.allPaid}
+                        onClick={() =>
+                          statusMutation.mutate({ id: onlyJob.id, status: 'scheduled' })
+                        }
+                        className="h-12 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        {t('route.reopenBtn')}
+                      </button>
+                    )}
+
+                    {house.allPaid ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleShareHouseReceipt(house)}
+                        className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] text-sm font-bold flex items-center justify-center gap-1.5"
+                      >
+                        <Share2 className="h-4 w-4" />
+                        {receiptToastId === house.propertyId
+                          ? t('route.receiptCopied')
+                          : t('route.shareReceiptBtn')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={house.allCancelledOrSkipped}
+                        onClick={() => setQuickPayJob(onlyJob)}
+                        className="h-12 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-40"
+                      >
+                        <DollarSign className="h-4 w-4" />
+                        {t('route.paidBtn')}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {house.scheduledJobs.length > 0 ? (
+                      <button
+                        type="button"
+                        disabled={completeAllHouseMutation.isPending}
+                        onClick={() => completeAllHouseMutation.mutate(house.scheduledJobs)}
+                        className="h-12 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        {t('house.completeAll')} ({house.scheduledJobs.length})
+                      </button>
+                    ) : (
+                      <div className="h-12 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center justify-center gap-1.5">
+                        <CheckCircle2 className="h-4 w-4" />
+                        {t('route.statusCompleted')}
+                      </div>
+                    )}
+
+                    {house.allPaid ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleShareHouseReceipt(house)}
+                        className="h-12 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] text-sm font-bold flex items-center justify-center gap-1.5"
+                      >
+                        <Share2 className="h-4 w-4" />
+                        {receiptToastId === house.propertyId
+                          ? t('route.receiptCopied')
+                          : t('route.shareReceiptBtn')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={house.unpaidJobs.length === 0}
+                        onClick={() => setQuickPayHouse(house)}
+                        className="h-12 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-40"
+                      >
+                        <DollarSign className="h-4 w-4" />
+                        {t('house.payAll')} (
+                        {formatCents(
+                          house.unpaidJobs.reduce(
+                            (acc, j) => acc + (j.balance_due_cents || j.total_cents),
+                            0,
+                          ),
+                        )}
+                        )
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -972,6 +1291,18 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
           onClose={() => setQuickPayJob(null)}
           onPaid={() => {
             setQuickPayJob(null);
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['ledger'] });
+          }}
+        />
+      )}
+
+      {quickPayHouse && (
+        <QuickPayHouseModal
+          house={quickPayHouse}
+          onClose={() => setQuickPayHouse(null)}
+          onPaid={() => {
+            setQuickPayHouse(null);
             void qc.invalidateQueries({ queryKey: ['jobs'] });
             void qc.invalidateQueries({ queryKey: ['ledger'] });
           }}
@@ -1191,6 +1522,141 @@ function guessPaymentMethod(billingNotes?: string | null): PaymentMethod {
   if (s.includes('check')) return 'check';
   if (s.includes('card')) return 'card';
   return 'cash';
+}
+
+function QuickPayHouseModal({
+  house,
+  onClose,
+  onPaid,
+}: {
+  house: HouseStopGroup;
+  onClose: () => void;
+  onPaid: () => void;
+}) {
+  const { t } = useI18n();
+  const totalDue = house.unpaidJobs.reduce(
+    (acc, j) => acc + (j.balance_due_cents > 0 ? j.balance_due_cents : j.total_cents),
+    0,
+  );
+  const [amountDollars, setAmountDollars] = useState((totalDue / 100).toFixed(2));
+  const [method, setMethod] = useState<PaymentMethod>(() =>
+    guessPaymentMethod(house.primary.client_billing_notes),
+  );
+  const [refNum, setRefNum] = useState('');
+  const [markAllCompleted, setMarkAllCompleted] = useState(house.scheduledJobs.length > 0);
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setSaving(true);
+    try {
+      const amountCents = dollarsToCents(amountDollars);
+      let remaining = amountCents;
+      const allocations: Array<{ job_id: string; amount_cents: number }> = [];
+      for (const j of house.unpaidJobs) {
+        if (remaining <= 0) break;
+        const need = j.balance_due_cents > 0 ? j.balance_due_cents : j.total_cents;
+        const apply = Math.min(remaining, need);
+        if (apply > 0) {
+          allocations.push({ job_id: j.id, amount_cents: apply });
+          remaining -= apply;
+        }
+      }
+      await api.recordPayment({
+        client_id: house.primary.client_id,
+        complete_job_ids: markAllCompleted ? house.scheduledJobs.map((j) => j.id) : [],
+        amount_cents: amountCents,
+        method,
+        reference_number: refNum,
+        allocations,
+        auto_allocate_fifo: remaining > 0,
+      });
+      onPaid();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <RouteModalShell title={`${t('house.payAll')} — ${house.primary.client_name}`} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        <p className="text-xs text-slate-600">{house.primary.address_line1}</p>
+        <ul className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-slate-50 text-xs">
+          {house.unpaidJobs.map((j) => (
+            <li key={j.id} className="px-3 py-2 flex items-center justify-between gap-2">
+              <span className="font-medium text-slate-800 truncate">
+                {j.schedule_id ? t('jobType.lawnCare') : j.primary_description || t('jobType.oneOff')}
+              </span>
+              <span className="font-mono font-bold text-[#14532d]">
+                {formatCents(j.balance_due_cents > 0 ? j.balance_due_cents : j.total_cents)}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('ledger.amountDollars')}</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              value={amountDollars}
+              onChange={(e) => setAmountDollars(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold mb-1">{t('ledger.paymentMethod')}</label>
+            <select
+              value={method}
+              onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+            >
+              <option value="cash">{t('ledger.methodCash')}</option>
+              <option value="check">{t('ledger.methodCheck')}</option>
+              <option value="zelle">{t('ledger.methodZelle')}</option>
+              <option value="venmo">{t('ledger.methodVenmo')}</option>
+              <option value="card">{t('ledger.methodCard')}</option>
+              <option value="other">{t('ledger.methodOther')}</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-semibold mb-1">{t('ledger.referenceNumber')}</label>
+          <input
+            value={refNum}
+            onChange={(e) => setRefNum(e.target.value)}
+            placeholder={t('ledger.referencePlaceholder')}
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+        {house.scheduledJobs.length > 0 && (
+          <label className="flex items-center gap-2.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-950">
+            <input
+              type="checkbox"
+              checked={markAllCompleted}
+              onChange={(e) => setMarkAllCompleted(e.target.checked)}
+              className="h-4 w-4 accent-emerald-700"
+            />
+            {t('house.markAllCompletedToo')}
+          </label>
+        )}
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full h-12 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white font-bold disabled:opacity-60"
+        >
+          {saving ? t('common.saving') : t('ledger.savePaymentBtn')}
+        </button>
+      </form>
+    </RouteModalShell>
+  );
 }
 
 function QuickPayJobModal({
