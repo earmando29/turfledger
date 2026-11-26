@@ -543,6 +543,49 @@ func (q *Queries) SetClientArchived(ctx context.Context, arg SetClientArchivedPa
 	return i, err
 }
 
+const setPropertyStatus = `-- name: SetPropertyStatus :one
+UPDATE properties
+SET status = $3,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2
+RETURNING id, organization_id, client_id, label, address_line1, address_line2, city, state, postal_code, lat, lng, gate_code, has_dog_warning, hazard_notes, service_notes, default_rate_cents, default_service_day, default_route_order, status, created_at, updated_at
+`
+
+type SetPropertyStatusParams struct {
+	OrganizationID uuid.UUID      `json:"organization_id"`
+	ID             uuid.UUID      `json:"id"`
+	Status         PropertyStatus `json:"status"`
+}
+
+func (q *Queries) SetPropertyStatus(ctx context.Context, arg SetPropertyStatusParams) (Property, error) {
+	row := q.db.QueryRow(ctx, setPropertyStatus, arg.OrganizationID, arg.ID, arg.Status)
+	var i Property
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.ClientID,
+		&i.Label,
+		&i.AddressLine1,
+		&i.AddressLine2,
+		&i.City,
+		&i.State,
+		&i.PostalCode,
+		&i.Lat,
+		&i.Lng,
+		&i.GateCode,
+		&i.HasDogWarning,
+		&i.HazardNotes,
+		&i.ServiceNotes,
+		&i.DefaultRateCents,
+		&i.DefaultServiceDay,
+		&i.DefaultRouteOrder,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateClient = `-- name: UpdateClient :one
 UPDATE clients
 SET full_name = $3,

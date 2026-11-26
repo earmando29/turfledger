@@ -5,22 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// AddressSuggestion is a normalized autocomplete suggestion returned to the frontend.
+// AddressSuggestion is a normalized US street address suggestion for interactive autocomplete.
 type AddressSuggestion struct {
-	Display      string  `json:"display"`
-	AddressLine1 string  `json:"address_line1"`
-	City         string  `json:"city"`
-	State        string  `json:"state"`
-	PostalCode   string  `json:"postal_code"`
-	Lat          float64 `json:"lat"`
-	Lng          float64 `json:"lng"`
+	Display      string `json:"display"`
+	AddressLine1 string `json:"address_line1"`
+	City         string `json:"city"`
+	State        string `json:"state"`
+	PostalCode   string `json:"postal_code"`
 }
 
 type geocodeCacheEntry struct {
@@ -29,61 +29,61 @@ type geocodeCacheEntry struct {
 }
 
 type geocodeProxy struct {
-	baseURL string
-	client  *http.Client
-	mu      sync.Mutex
-	cache   map[string]geocodeCacheEntry
+	suggestURL string
+	client     *http.Client
+	mu         sync.Mutex
+	cache      map[string]geocodeCacheEntry
 }
 
 func newGeocodeProxy() *geocodeProxy {
 	return &geocodeProxy{
-		baseURL: "https://photon.komoot.io/api/",
-		client:  &http.Client{Timeout: 5 * time.Second},
-		cache:   make(map[string]geocodeCacheEntry),
+		suggestURL: "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest",
+		client:     &http.Client{Timeout: 5 * time.Second},
+		cache:      make(map[string]geocodeCacheEntry),
 	}
 }
 
-type photonResponse struct {
-	Features []struct {
-		Geometry struct {
-			Coordinates []float64 `json:"coordinates"` // [lng, lat]
-		} `json:"geometry"`
-		Properties struct {
-			Name        string `json:"name"`
-			HouseNumber string `json:"housenumber"`
-			Street      string `json:"street"`
-			City        string `json:"city"`
-			Town        string `json:"town"`
-			Village     string `json:"village"`
-			Locality    string `json:"locality"`
-			State       string `json:"state"`
-			Postcode    string `json:"postcode"`
-			CountryCode string `json:"countrycode"`
-		} `json:"properties"`
-	} `json:"features"`
+type arcgisSuggestResponse struct {
+	Suggestions []struct {
+		Text         string `json:"text"`
+		IsCollection bool   `json:"isCollection"`
+	} `json:"suggestions"`
 }
 
-func (g *geocodeProxy) search(ctx context.Context, query string) ([]AddressSuggestion, error) {
-	key := strings.ToLower(strings.TrimSpace(query))
-	if len(key) < 3 {
+func (g *geocodeProxy) search(ctx context.Context, query string, lat, lng *float64) ([]AddressSuggestion, error) {
+	trimmed := strings.TrimSpace(query)
+	if len(trimmed) < 3 {
 		return []AddressSuggestion{}, nil
 	}
 
+	// Bucket proximity to ~0.1 deg (~7 miles) so nearby typing shares cache cleanly.
+	proxKey := "none"
+	if lat != nil && lng != nil {
+		proxKey = fmt.Sprintf("%.1f,%.1f", math.Round(*lat*10)/10, math.Round(*lng*10)/10)
+	}
+	cacheKey := strings.ToLower(trimmed) + "|" + proxKey
+
 	g.mu.Lock()
-	if entry, ok := g.cache[key]; ok && time.Now().Before(entry.expiresAt) {
+	if entry, ok := g.cache[cacheKey]; ok && time.Now().Before(entry.expiresAt) {
 		g.mu.Unlock()
 		return entry.items, nil
 	}
 	g.mu.Unlock()
 
-	u, err := url.Parse(g.baseURL)
+	u, err := url.Parse(g.suggestURL)
 	if err != nil {
 		return nil, err
 	}
 	q := u.Query()
-	q.Set("q", query)
-	q.Set("limit", "6")
-	q.Set("lang", "en")
+	q.Set("text", trimmed)
+	q.Set("countryCode", "USA")
+	q.Set("category", "Address")
+	q.Set("maxSuggestions", "6")
+	q.Set("f", "json")
+	if lat != nil && lng != nil {
+		// ArcGIS expects location as "longitude,latitude"
+		q.Set("location", fmt.Sprintf("%.5f,%.5f", *lng, *lat))
+	}
 	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -102,74 +102,92 @@ func (g *geocodeProxy) search(ctx context.Context, query string) ([]AddressSugge
 		return nil, fmt.Errorf("geocode upstream status %d", resp.StatusCode)
 	}
 
-	var parsed photonResponse
+	var parsed arcgisSuggestResponse
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("decode geocode response: %w", err)
 	}
 
-	seen := make(map[string]struct{}, len(parsed.Features))
-	items := make([]AddressSuggestion, 0, len(parsed.Features))
-	for _, f := range parsed.Features {
-		p := f.Properties
-		var line1 string
-		switch {
-		case p.HouseNumber != "" && p.Street != "":
-			line1 = strings.TrimSpace(p.HouseNumber + " " + p.Street)
-		case p.Street != "":
-			line1 = strings.TrimSpace(p.Street)
-		case p.Name != "":
-			line1 = strings.TrimSpace(p.Name)
-		default:
+	seen := make(map[string]struct{}, len(parsed.Suggestions))
+	items := make([]AddressSuggestion, 0, len(parsed.Suggestions))
+	for _, sug := range parsed.Suggestions {
+		if sug.IsCollection {
 			continue
 		}
-
-		city := firstNonEmpty(p.City, p.Town, p.Village, p.Locality)
-		state := normalizeState(p.State)
-		postal := strings.TrimSpace(p.Postcode)
-
-		parts := []string{line1}
-		if city != "" {
-			parts = append(parts, city)
-		}
-		stateZip := strings.TrimSpace(strings.TrimSpace(state + " " + postal))
-		if stateZip != "" {
-			parts = append(parts, stateZip)
-		}
-		display := strings.Join(parts, ", ")
-
-		if _, dup := seen[strings.ToLower(display)]; dup {
+		item, ok := parseUSSuggestionText(sug.Text)
+		if !ok {
 			continue
 		}
-		seen[strings.ToLower(display)] = struct{}{}
-
-		var lat, lng float64
-		if len(f.Geometry.Coordinates) >= 2 {
-			lng = f.Geometry.Coordinates[0]
-			lat = f.Geometry.Coordinates[1]
+		dedup := strings.ToLower(item.Display)
+		if _, exists := seen[dedup]; exists {
+			continue
 		}
-
-		items = append(items, AddressSuggestion{
-			Display:      display,
-			AddressLine1: line1,
-			City:         city,
-			State:        state,
-			PostalCode:   postal,
-			Lat:          lat,
-			Lng:          lng,
-		})
+		seen[dedup] = struct{}{}
+		items = append(items, item)
 	}
 
 	g.mu.Lock()
 	if len(g.cache) > 500 {
 		g.cache = make(map[string]geocodeCacheEntry)
 	}
-	g.cache[key] = geocodeCacheEntry{
+	g.cache[cacheKey] = geocodeCacheEntry{
 		items:     items,
 		expiresAt: time.Now().Add(10 * time.Minute),
 	}
 	g.mu.Unlock()
 
 	return items, nil
+}
+
+// parseUSSuggestionText parses ArcGIS US address suggestion strings such as:
+//   - "303 SE Jayhawk Blvd, Bentonville, AR, 72712, USA"
+//   - "1428 Cedar Ridge Dr, Austin, TX, USA"
+func parseUSSuggestionText(text string) (AddressSuggestion, bool) {
+	rawParts := strings.Split(text, ",")
+	parts := make([]string, 0, len(rawParts))
+	for _, p := range rawParts {
+		if t := strings.TrimSpace(p); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	// Strip trailing "USA" / "United States"
+	if len(parts) > 0 {
+		last := strings.ToUpper(parts[len(parts)-1])
+		if last == "USA" || last == "UNITED STATES" || last == "US" {
+			parts = parts[:len(parts)-1]
+		}
+	}
+	if len(parts) < 3 {
+		return AddressSuggestion{}, false
+	}
+
+	line1 := parts[0]
+	var city, state, postal string
+	if len(parts) >= 4 {
+		// Street, City, ST, ZIP
+		city = parts[1]
+		state = normalizeState(parts[2])
+		postal = parts[3]
+	} else {
+		// Street, City, ST (or "ST ZIP")
+		city = parts[1]
+		stateField := strings.Fields(parts[2])
+		if len(stateField) >= 2 {
+			state = normalizeState(stateField[0])
+			postal = stateField[1]
+		} else {
+			state = normalizeState(parts[2])
+		}
+	}
+
+	displayParts := []string{line1, city, strings.TrimSpace(state + " " + postal)}
+	display := strings.Join(displayParts, ", ")
+	return AddressSuggestion{
+		Display:      display,
+		AddressLine1: line1,
+		City:         city,
+		State:        state,
+		PostalCode:   postal,
+	}, true
 }
 
 func (s *Server) handleGeocodeSearch(w http.ResponseWriter, r *http.Request) {
@@ -182,23 +200,23 @@ func (s *Server) handleGeocodeSearch(w http.ResponseWriter, r *http.Request) {
 		query = query[:160]
 	}
 
-	items, err := s.geocoder.search(r.Context(), query)
+	var latPtr, lngPtr *float64
+	if latStr, lngStr := r.URL.Query().Get("lat"), r.URL.Query().Get("lng"); latStr != "" && lngStr != "" {
+		if lat, err1 := strconv.ParseFloat(latStr, 64); err1 == nil && lat >= -90 && lat <= 90 {
+			if lng, err2 := strconv.ParseFloat(lngStr, 64); err2 == nil && lng >= -180 && lng <= 180 {
+				latPtr = &lat
+				lngPtr = &lng
+			}
+		}
+	}
+
+	items, err := s.geocoder.search(r.Context(), query, latPtr, lngPtr)
 	if err != nil {
 		s.logger.Warn("geocode autocomplete failed", slog.Any("err", err))
-		// Degrade gracefully so typing never breaks the form when upstream/network is slow.
 		writeJSON(w, http.StatusOK, map[string]any{"items": []AddressSuggestion{}})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
 }
 
 var usStateCodes = map[string]string{

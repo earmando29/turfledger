@@ -10,6 +10,7 @@ import {
   Home,
   KeyRound,
   Loader2,
+  LocateFixed,
   MapPin,
   MessageSquare,
   Navigation,
@@ -18,6 +19,7 @@ import {
   Phone,
   PlayCircle,
   Plus,
+  RotateCcw,
   Search,
   Tag,
   X,
@@ -46,6 +48,7 @@ export function ClientsView() {
   const [subTab, setSubTab] = useState<SubTab>('clients');
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
+  const [showArchivedProps, setShowArchivedProps] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
 
   // Modals
@@ -100,6 +103,15 @@ export function ClientsView() {
         status: nextStatus,
       });
     },
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ['client', updated.client_id] });
+      void qc.invalidateQueries({ queryKey: ['clients'] });
+    },
+  });
+
+  const archivePropMutation = useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      api.archiveProperty(id, archived),
     onSuccess: (updated) => {
       void qc.invalidateQueries({ queryKey: ['client', updated.client_id] });
       void qc.invalidateQueries({ queryKey: ['clients'] });
@@ -227,155 +239,221 @@ export function ClientsView() {
             </div>
 
             {/* Multi-Property List */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-[#0f1f17]">
-                  Properties ({detail.properties.length})
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setEditingProperty({ clientId: c.id, property: null })}
-                  className="h-10 px-3.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add Property
-                </button>
-              </div>
+            {(() => {
+              const activeProps = detail.properties.filter((p) => p.status !== 'archived');
+              const archivedProps = detail.properties.filter((p) => p.status === 'archived');
+              const visibleProps = showArchivedProps ? detail.properties : activeProps;
 
-              {detail.properties.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-                  No properties yet. Add this client&apos;s first house or commercial lot above.
-                </div>
-              ) : (
-                detail.properties.map((prop) => {
-                  const fullAddress = [
-                    prop.address_line1,
-                    prop.address_line2,
-                    `${prop.city}, ${prop.state} ${prop.postal_code}`,
-                  ]
-                    .filter(Boolean)
-                    .join(', ');
-
-                  return (
-                    <div
-                      key={prop.id}
-                      className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs"
-                    >
-                      {/* High-Contrast RED Dog / Hazard Warning Banner */}
-                      {(prop.has_dog_warning || prop.hazard_notes) && (
-                        <div className="rounded-xl bg-red-50 border-2 border-red-300 px-3.5 py-2.5 flex items-start gap-2.5 text-red-950">
-                          <AlertTriangle className="h-5 w-5 text-red-700 shrink-0 mt-0.5" />
-                          <div className="text-sm leading-snug">
-                            <span className="font-bold uppercase tracking-wide text-red-800">
-                              {prop.has_dog_warning ? 'Dog / Hazard Warning' : 'Property Hazard'}
-                            </span>
-                            {prop.hazard_notes && <p className="mt-0.5">{prop.hazard_notes}</p>}
-                          </div>
-                        </div>
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-[#0f1f17]">
+                        Properties ({activeProps.length})
+                      </h3>
+                      {archivedProps.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowArchivedProps((v) => !v)}
+                          className={`h-8 px-2.5 rounded-lg border text-xs font-semibold transition ${
+                            showArchivedProps
+                              ? 'bg-slate-800 border-slate-800 text-white'
+                              : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {showArchivedProps ? 'Hide' : 'Show'} Archived ({archivedProps.length})
+                        </button>
                       )}
-
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-base text-[#0f1f17]">
-                              {prop.label || prop.address_line1}
-                            </span>
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
-                                prop.status === 'active'
-                                  ? 'bg-emerald-100 text-emerald-900'
-                                  : prop.status === 'paused'
-                                    ? 'bg-amber-100 text-amber-900'
-                                    : 'bg-slate-200 text-slate-700'
-                              }`}
-                            >
-                              {prop.status}
-                            </span>
-                          </div>
-                          <p className="text-sm text-slate-600 mt-0.5">{fullAddress}</p>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <div className="text-lg font-bold text-[#14532d]">
-                            {formatCents(prop.default_rate_cents)}
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            {prop.default_service_day != null
-                              ? `Default: ${WEEKDAYS[prop.default_service_day]}`
-                              : 'Flexible day'}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Gate Code & Service Notes */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        {prop.gate_code && (
-                          <button
-                            type="button"
-                            onClick={() => void copyGateCode(prop.id, prop.gate_code!)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 py-1.5 text-xs font-mono font-bold text-slate-900"
-                            title="Tap to copy gate code"
-                          >
-                            <KeyRound className="h-3.5 w-3.5 text-slate-700" />
-                            Gate: {prop.gate_code}
-                            {copiedGateId === prop.id ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-700" />
-                            ) : (
-                              <Copy className="h-3 w-3 text-slate-500" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-
-                      {prop.service_notes && (
-                        <p className="text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200">
-                          {prop.service_notes}
-                        </p>
-                      )}
-
-                      {/* Property Quick Actions */}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => openMapsNavigation(fullAddress, prop.lat, prop.lng)}
-                          className="flex-1 min-w-[130px] h-11 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
-                        >
-                          <Navigation className="h-4 w-4" />
-                          Navigate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => quickTogglePropStatus.mutate(prop)}
-                          className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
-                        >
-                          {prop.status === 'active' ? (
-                            <>
-                              <PauseCircle className="h-4 w-4 text-amber-700" />
-                              Pause
-                            </>
-                          ) : (
-                            <>
-                              <PlayCircle className="h-4 w-4 text-emerald-700" />
-                              Resume
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingProperty({ clientId: c.id, property: prop })
-                          }
-                          className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
-                        >
-                          <Pencil className="h-4 w-4" />
-                          Edit
-                        </button>
-                      </div>
                     </div>
-                  );
-                })
-              )}
-            </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingProperty({ clientId: c.id, property: null })}
+                      className="h-10 px-3.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Property
+                    </button>
+                  </div>
+
+                  {visibleProps.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                      {archivedProps.length > 0
+                        ? 'All properties for this client are archived. Tap "Show Archived" above to view or restore them.'
+                        : "No properties yet. Add this client's first house or commercial lot above."}
+                    </div>
+                  ) : (
+                    visibleProps.map((prop) => {
+                      const isArchivedProp = prop.status === 'archived';
+                      const fullAddress = [
+                        prop.address_line1,
+                        prop.address_line2,
+                        `${prop.city}, ${prop.state} ${prop.postal_code}`,
+                      ]
+                        .filter(Boolean)
+                        .join(', ');
+
+                      return (
+                        <div
+                          key={prop.id}
+                          className={`rounded-2xl border p-4 space-y-3 shadow-xs ${
+                            isArchivedProp
+                              ? 'bg-slate-50 border-slate-200 opacity-85'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          {/* High-Contrast RED Dog / Hazard Warning Banner */}
+                          {!isArchivedProp && (prop.has_dog_warning || prop.hazard_notes) && (
+                            <div className="rounded-xl bg-red-50 border-2 border-red-300 px-3.5 py-2.5 flex items-start gap-2.5 text-red-950">
+                              <AlertTriangle className="h-5 w-5 text-red-700 shrink-0 mt-0.5" />
+                              <div className="text-sm leading-snug">
+                                <span className="font-bold uppercase tracking-wide text-red-800">
+                                  {prop.has_dog_warning ? 'Dog / Hazard Warning' : 'Property Hazard'}
+                                </span>
+                                {prop.hazard_notes && <p className="mt-0.5">{prop.hazard_notes}</p>}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-base text-[#0f1f17]">
+                                  {prop.label || prop.address_line1}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                                    prop.status === 'active'
+                                      ? 'bg-emerald-100 text-emerald-900'
+                                      : prop.status === 'paused'
+                                        ? 'bg-amber-100 text-amber-900'
+                                        : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {prop.status}
+                                </span>
+                              </div>
+                              <p className="text-sm text-slate-600 mt-0.5">{fullAddress}</p>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <div className="text-lg font-bold text-[#14532d]">
+                                {formatCents(prop.default_rate_cents)}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                {prop.default_service_day != null
+                                  ? `Default: ${WEEKDAYS[prop.default_service_day]}`
+                                  : 'Flexible day'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Gate Code & Service Notes */}
+                          {!isArchivedProp && prop.gate_code && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void copyGateCode(prop.id, prop.gate_code!)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 py-1.5 text-xs font-mono font-bold text-slate-900"
+                                title="Tap to copy gate code"
+                              >
+                                <KeyRound className="h-3.5 w-3.5 text-slate-700" />
+                                Gate: {prop.gate_code}
+                                {copiedGateId === prop.id ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-700" />
+                                ) : (
+                                  <Copy className="h-3 w-3 text-slate-500" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+
+                          {prop.service_notes && (
+                            <p className="text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200">
+                              {prop.service_notes}
+                            </p>
+                          )}
+
+                          {/* Property Quick Actions */}
+                          {isArchivedProp ? (
+                            <div className="flex gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  archivePropMutation.mutate({ id: prop.id, archived: false })
+                                }
+                                className="flex-1 h-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#14532d] text-sm font-semibold flex items-center justify-center gap-1.5"
+                              >
+                                <RotateCcw className="h-4 w-4" />
+                                Restore Property
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingProperty({ clientId: c.id, property: prop })
+                                }
+                                className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
+                              >
+                                <Pencil className="h-4 w-4" />
+                                Edit
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => openMapsNavigation(fullAddress, prop.lat, prop.lng)}
+                                className="flex-1 min-w-[120px] h-11 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                              >
+                                <Navigation className="h-4 w-4" />
+                                Navigate
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => quickTogglePropStatus.mutate(prop)}
+                                className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
+                              >
+                                {prop.status === 'active' ? (
+                                  <>
+                                    <PauseCircle className="h-4 w-4 text-amber-700" />
+                                    Pause
+                                  </>
+                                ) : (
+                                  <>
+                                    <PlayCircle className="h-4 w-4 text-emerald-700" />
+                                    Resume
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingProperty({ clientId: c.id, property: prop })
+                                }
+                                className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-sm font-semibold flex items-center gap-1.5"
+                              >
+                                <Pencil className="h-4 w-4" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  archivePropMutation.mutate({ id: prop.id, archived: true })
+                                }
+                                className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-amber-50 hover:text-amber-900 text-sm font-semibold flex items-center gap-1.5"
+                                title="Archive property (preserves historical jobs & payments)"
+                              >
+                                <Archive className="h-4 w-4" />
+                                Archive
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Entity Audit History */}
             {detail.audit_logs.length > 0 && (
@@ -663,12 +741,28 @@ export function ClientsView() {
 // MODALS
 // ============================================================
 
+const GEO_BIAS_STORAGE_KEY = 'tl_geo_bias';
+
+function readCachedGeoBias(): { lat: number; lng: number } | null {
+  try {
+    const raw = sessionStorage.getItem(GEO_BIAS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { lat?: number; lng?: number };
+    if (typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+      return { lat: parsed.lat, lng: parsed.lng };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 function AddressAutocompleteInput({
   value,
   onChange,
   onSelect,
   required = false,
-  placeholder = 'Start typing street address…',
+  placeholder = 'Start typing US street address…',
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -680,8 +774,58 @@ function AddressAutocompleteInput({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
+  const [geoBias, setGeoBias] = useState<{ lat: number; lng: number } | null>(readCachedGeoBias);
+  const [locating, setLocating] = useState(false);
   const justSelectedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Auto-acquire proximity bias silently if browser permission is already granted
+  useEffect(() => {
+    if (geoBias || typeof navigator === 'undefined' || !navigator.geolocation) return;
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((perm) => {
+          if (perm.state === 'granted') {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                setGeoBias(coords);
+                try {
+                  sessionStorage.setItem(GEO_BIAS_STORAGE_KEY, JSON.stringify(coords));
+                } catch {
+                  // Ignore
+                }
+              },
+              () => undefined,
+              { maximumAge: 600_000, timeout: 4000 },
+            );
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [geoBias]);
+
+  function requestProximityBias() {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setGeoBias(coords);
+        setLocating(false);
+        try {
+          sessionStorage.setItem(GEO_BIAS_STORAGE_KEY, JSON.stringify(coords));
+        } catch {
+          // Ignore
+        }
+      },
+      () => {
+        setLocating(false);
+      },
+      { enableHighAccuracy: false, maximumAge: 600_000, timeout: 8000 },
+    );
+  }
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
@@ -708,7 +852,7 @@ function AddressAutocompleteInput({
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await api.geocodeSearch(q);
+        const res = await api.geocodeSearch(q, geoBias);
         if (!cancelled) {
           setSuggestions(res.items);
           setActiveIdx(-1);
@@ -722,13 +866,13 @@ function AddressAutocompleteInput({
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }, 280);
+    }, 250);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [value]);
+  }, [value, geoBias]);
 
   function pick(item: AddressSuggestion) {
     justSelectedRef.current = true;
@@ -754,7 +898,26 @@ function AddressAutocompleteInput({
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="space-y-1.5">
+      <div className="flex items-center justify-end">
+        {geoBias ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+            <LocateFixed className="h-3 w-3" />
+            Prioritizing nearby US addresses
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={locating}
+            onClick={requestProximityBias}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#14532d] hover:underline disabled:opacity-50"
+          >
+            <LocateFixed className="h-3 w-3" />
+            {locating ? 'Locating…' : 'Use my location for nearby suggestions'}
+          </button>
+        )}
+      </div>
+
       <div className="relative">
         <MapPin className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
@@ -772,34 +935,36 @@ function AddressAutocompleteInput({
         {loading && (
           <Loader2 className="h-4 w-4 text-emerald-700 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
         )}
-      </div>
 
-      {open && suggestions.length > 0 && (
-        <ul className="absolute z-30 mt-1 w-full bg-white rounded-xl border border-slate-300 shadow-lg overflow-hidden divide-y divide-slate-100 max-h-60 overflow-y-auto">
-          {suggestions.map((item, idx) => (
-            <li key={`${item.display}-${idx}`}>
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(item);
-                }}
-                className={`w-full text-left px-3.5 py-2.5 text-sm flex items-start gap-2.5 transition ${
-                  idx === activeIdx ? 'bg-emerald-50 text-[#14532d]' : 'hover:bg-slate-50 text-slate-800'
-                }`}
-              >
-                <MapPin className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">{item.address_line1}</div>
-                  <div className="text-xs text-slate-500 truncate">
-                    {[item.city, item.state, item.postal_code].filter(Boolean).join(', ')}
+        {open && suggestions.length > 0 && (
+          <ul className="absolute z-30 mt-1 w-full bg-white rounded-xl border border-slate-300 shadow-lg overflow-hidden divide-y divide-slate-100 max-h-60 overflow-y-auto">
+            {suggestions.map((item, idx) => (
+              <li key={`${item.display}-${idx}`}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pick(item);
+                  }}
+                  className={`w-full text-left px-3.5 py-2.5 text-sm flex items-start gap-2.5 transition ${
+                    idx === activeIdx
+                      ? 'bg-emerald-50 text-[#14532d]'
+                      : 'hover:bg-slate-50 text-slate-800'
+                  }`}
+                >
+                  <MapPin className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{item.address_line1}</div>
+                    <div className="text-xs text-slate-500 truncate">
+                      {[item.city, item.state, item.postal_code].filter(Boolean).join(', ')}
+                    </div>
                   </div>
-                </div>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
@@ -827,8 +992,6 @@ function ClientFormModal({
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [postalCode, setPostalCode] = useState('');
-  const [lat, setLat] = useState<number | null>(null);
-  const [lng, setLng] = useState<number | null>(null);
   const [rateDollars, setRateDollars] = useState('60.00');
 
   const [err, setErr] = useState<string | null>(null);
@@ -843,8 +1006,6 @@ function ClientFormModal({
     if (s.city) setCity(s.city);
     if (s.state) setState(s.state);
     if (s.postal_code) setPostalCode(s.postal_code);
-    setLat(s.lat || null);
-    setLng(s.lng || null);
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -877,8 +1038,6 @@ function ClientFormModal({
           city,
           state,
           postal_code: postalCode,
-          lat,
-          lng,
           has_dog_warning: false,
           default_rate_cents: dollarsToCents(rateDollars),
           status: 'active',
@@ -972,29 +1131,18 @@ function ClientFormModal({
         {/* Optional first property with live address autocomplete during New Client creation */}
         {!initial && (
           <div className="pt-3 border-t border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[#0f1f17]">
-                Primary Property Address (optional)
-              </span>
-              {lat != null && lng != null && (
-                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  GPS pin saved
-                </span>
-              )}
-            </div>
+            <span className="block text-sm font-bold text-[#0f1f17]">
+              Primary Property Address (optional)
+            </span>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Street Address (autocomplete)
               </label>
               <AddressAutocompleteInput
                 value={address1}
-                onChange={(v) => {
-                  setAddress1(v);
-                  setLat(null);
-                  setLng(null);
-                }}
+                onChange={setAddress1}
                 onSelect={handleAddressSelect}
-                placeholder="Start typing 1428 Cedar Ridge…"
+                placeholder="Start typing 303 SE Jayhawk…"
               />
             </div>
             {address1.trim() !== '' && (
@@ -1069,8 +1217,6 @@ function PropertyFormModal({
   const [city, setCity] = useState(initial?.city ?? '');
   const [state, setState] = useState(initial?.state ?? '');
   const [postalCode, setPostalCode] = useState(initial?.postal_code ?? '');
-  const [lat, setLat] = useState<number | null>(initial?.lat ?? null);
-  const [lng, setLng] = useState<number | null>(initial?.lng ?? null);
   const [rateDollars, setRateDollars] = useState(
     initial ? (initial.default_rate_cents / 100).toFixed(2) : '60.00',
   );
@@ -1090,8 +1236,6 @@ function PropertyFormModal({
     if (s.city) setCity(s.city);
     if (s.state) setState(s.state);
     if (s.postal_code) setPostalCode(s.postal_code);
-    setLat(s.lat || null);
-    setLng(s.lng || null);
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -1106,8 +1250,6 @@ function PropertyFormModal({
         city,
         state,
         postal_code: postalCode,
-        lat,
-        lng,
         gate_code: gateCode,
         has_dog_warning: hasDogWarning,
         hazard_notes: hazardNotes,
@@ -1157,24 +1299,13 @@ function PropertyFormModal({
           </div>
         </div>
         <div>
-          <div className="flex items-center justify-between mb-1">
-            <label className="block text-sm font-semibold">Street Address *</label>
-            {lat != null && lng != null && (
-              <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                GPS pin saved
-              </span>
-            )}
-          </div>
+          <label className="block text-sm font-semibold mb-1">Street Address *</label>
           <AddressAutocompleteInput
             required
             value={address1}
-            onChange={(v) => {
-              setAddress1(v);
-              setLat(null);
-              setLng(null);
-            }}
+            onChange={setAddress1}
             onSelect={handleAddressSelect}
-            placeholder="Start typing 1428 Cedar Ridge Dr…"
+            placeholder="Start typing 303 SE Jayhawk Blvd…"
           />
         </div>
         <div>

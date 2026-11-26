@@ -98,6 +98,7 @@ func (s *Server) routes() {
 
 				owner.Post("/clients/{id}/properties", s.handleCreateProperty)
 				owner.Patch("/properties/{id}", s.handleUpdateProperty)
+				owner.Post("/properties/{id}/archive", s.handleArchiveProperty)
 
 				// Service Catalog (add-on presets)
 				owner.Get("/catalog", s.handleListCatalog)

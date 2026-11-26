@@ -570,6 +570,83 @@ func (s *Server) handleUpdateProperty(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+type archivePropertyRequest struct {
+	IsArchived bool `json:"is_archived"`
+}
+
+func (s *Server) handleArchiveProperty(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	propID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid property id")
+		return
+	}
+	var req archivePropertyRequest
+	if err := decodeJSON(w, r, &req, 4*1024); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	q := s.queries.WithTx(tx)
+
+	before, err := q.GetPropertyByID(r.Context(), sqlc.GetPropertyByIDParams{
+		OrganizationID: p.OrganizationID,
+		ID:             propID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "property not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to load property")
+		return
+	}
+
+	nextStatus := sqlc.PropertyStatusArchived
+	action := "property.archived"
+	if !req.IsArchived {
+		nextStatus = sqlc.PropertyStatusActive
+		action = "property.restored"
+	}
+
+	updated, err := q.SetPropertyStatus(r.Context(), sqlc.SetPropertyStatusParams{
+		OrganizationID: p.OrganizationID,
+		ID:             propID,
+		Status:         nextStatus,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to update property status")
+		return
+	}
+
+	if err := audit.Record(r.Context(), q, audit.Entry{
+		OrganizationID: p.OrganizationID,
+		ActorUserID:    uuid.NullUUID{UUID: p.UserID, Valid: true},
+		ActorRole:      string(p.Role),
+		EntityType:     "property",
+		EntityID:       propID,
+		Action:         action,
+		Before:         map[string]any{"status": before.Status, "address": before.AddressLine1},
+		After:          map[string]any{"status": updated.Status, "address": updated.AddressLine1},
+		IPAddress:      ClientIP(r, s.cfg.TrustedProxies),
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to record audit log")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit property archive")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
 // ============================================================
 // SERVICE CATALOG (ADD-ON PRESETS)
 // ============================================================

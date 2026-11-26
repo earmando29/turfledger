@@ -53,6 +53,7 @@ type Querier interface {
 	RevokeAllUserSessions(ctx context.Context, userID uuid.UUID) error
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SetClientArchived(ctx context.Context, arg SetClientArchivedParams) (Client, error)
+	SetPropertyStatus(ctx context.Context, arg SetPropertyStatusParams) (Property, error)
 	SetUserTOTPPendingSecret(ctx context.Context, arg SetUserTOTPPendingSecretParams) error
 	UpdateClient(ctx context.Context, arg UpdateClientParams) (Client, error)
 	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)

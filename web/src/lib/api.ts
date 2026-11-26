@@ -150,8 +150,6 @@ export interface AddressSuggestion {
   city: string;
   state: string;
   postal_code: string;
-  lat: number;
-  lng: number;
 }
 
 export const BILLING_NOTE_PRESETS = [
@@ -270,6 +268,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  archiveProperty: (propertyId: string, is_archived: boolean) =>
+    request<PropertyRecord>(`/api/v1/properties/${propertyId}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ is_archived }),
+    }),
 
   // Service Catalog
   listCatalog: (includeInactive = false) =>
@@ -294,10 +297,14 @@ export const api = {
       method: 'DELETE',
     }),
 
-  geocodeSearch: (q: string) =>
-    request<{ items: AddressSuggestion[] }>(
-      `/api/v1/geocode/search?q=${encodeURIComponent(q)}`,
-    ),
+  geocodeSearch: (q: string, bias?: { lat: number; lng: number } | null) => {
+    const params = new URLSearchParams({ q });
+    if (bias) {
+      params.set('lat', String(bias.lat));
+      params.set('lng', String(bias.lng));
+    }
+    return request<{ items: AddressSuggestion[] }>(`/api/v1/geocode/search?${params.toString()}`);
+  },
 };
 
 export function formatCents(cents: number): string {

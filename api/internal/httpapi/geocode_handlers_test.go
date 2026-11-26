@@ -7,48 +7,47 @@ import (
 	"testing"
 )
 
-func TestGeocodeProxyNormalizesAndCaches(t *testing.T) {
+func TestGeocodeProxyNormalizesProximityAndCaches(t *testing.T) {
 	hits := 0
+	var gotLocation, gotCountry string
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
+		gotLocation = r.URL.Query().Get("location")
+		gotCountry = r.URL.Query().Get("countryCode")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"features": [
-				{
-					"geometry": {"coordinates": [-97.7431, 30.2672]},
-					"properties": {
-						"housenumber": "1428",
-						"street": "Cedar Ridge Dr",
-						"city": "Austin",
-						"state": "Texas",
-						"postcode": "78745"
-					}
-				}
+			"suggestions": [
+				{"text": "303 SE Jayhawk Blvd, Bentonville, AR, 72712, USA", "isCollection": false},
+				{"text": "303 SE Jay St, Washington, AR, 71862, USA", "isCollection": false}
 			]
 		}`))
 	}))
 	defer mockUpstream.Close()
 
 	gp := newGeocodeProxy()
-	gp.baseURL = mockUpstream.URL
+	gp.suggestURL = mockUpstream.URL
 
-	items, err := gp.search(context.Background(), "1428 Cedar Ridge")
+	lat, lng := 36.3729, -94.2088
+	items, err := gp.search(context.Background(), "303 se jay", &lat, &lng)
 	if err != nil {
 		t.Fatalf("search failed: %v", err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("expected 1 suggestion, got %d", len(items))
+	if gotCountry != "USA" {
+		t.Fatalf("expected countryCode=USA, got %q", gotCountry)
+	}
+	if gotLocation != "-94.20880,36.37290" {
+		t.Fatalf("expected lng,lat proximity bias, got %q", gotLocation)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 suggestions, got %d", len(items))
 	}
 	got := items[0]
-	if got.AddressLine1 != "1428 Cedar Ridge Dr" || got.City != "Austin" || got.State != "TX" || got.PostalCode != "78745" {
+	if got.AddressLine1 != "303 SE Jayhawk Blvd" || got.City != "Bentonville" || got.State != "AR" || got.PostalCode != "72712" {
 		t.Fatalf("unexpected normalized suggestion: %+v", got)
 	}
-	if got.Lat != 30.2672 || got.Lng != -97.7431 {
-		t.Fatalf("unexpected coordinates: lat=%v lng=%v", got.Lat, got.Lng)
-	}
 
-	// Second identical query should hit in-memory cache (upstream hits stays 1)
-	if _, err := gp.search(context.Background(), "1428 cedar ridge"); err != nil {
+	// Second query in same proximity cell hits cache
+	if _, err := gp.search(context.Background(), "303 SE JAY", &lat, &lng); err != nil {
 		t.Fatalf("cached search failed: %v", err)
 	}
 	if hits != 1 {

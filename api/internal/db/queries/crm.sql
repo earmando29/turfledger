@@ -122,6 +122,13 @@ SET label = $3,
 WHERE organization_id = $1 AND id = $2
 RETURNING *;
 
+-- name: SetPropertyStatus :one
+UPDATE properties
+SET status = $3,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2
+RETURNING *;
+
 -- ============================================================
 -- SERVICE CATALOG (ADD-ON PRESETS)
 -- ============================================================
