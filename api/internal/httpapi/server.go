@@ -24,6 +24,7 @@ type Server struct {
 	store       storage.ObjectStore
 	logger      *slog.Logger
 	authLimiter *ipRateLimiter
+	geocoder    *geocodeProxy
 	router      chi.Router
 }
 
@@ -36,6 +37,7 @@ func NewServer(cfg config.Config, pool *pgxpool.Pool, store storage.ObjectStore,
 		store:       store,
 		logger:      logger,
 		authLimiter: newIPRateLimiter(rate.Every(6*time.Second), 8), // ~10 req/min burst 8
+		geocoder:    newGeocodeProxy(),
 	}
 	s.routes()
 	return s
@@ -102,6 +104,9 @@ func (s *Server) routes() {
 				owner.Post("/catalog", s.handleCreateCatalogItem)
 				owner.Patch("/catalog/{id}", s.handleUpdateCatalogItem)
 				owner.Delete("/catalog/{id}", s.handleDeactivateCatalogItem)
+
+				// Address autocomplete proxy (OSM Photon, zero paid API keys)
+				owner.Get("/geocode/search", s.handleGeocodeSearch)
 			})
 		})
 	})

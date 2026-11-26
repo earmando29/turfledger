@@ -133,6 +133,8 @@ export interface UpsertPropertyInput {
   city: string;
   state: string;
   postal_code: string;
+  lat?: number | null;
+  lng?: number | null;
   gate_code?: string;
   has_dog_warning: boolean;
   hazard_notes?: string;
@@ -141,6 +143,28 @@ export interface UpsertPropertyInput {
   default_service_day?: number | null;
   status: PropertyStatus;
 }
+
+export interface AddressSuggestion {
+  display: string;
+  address_line1: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  lat: number;
+  lng: number;
+}
+
+export const BILLING_NOTE_PRESETS = [
+  'Pays cash on service day',
+  'Leaves cash envelope at door',
+  'Pays by check per cut',
+  'Pays by check monthly / multi-cut',
+  'Pays via Zelle after service',
+  'Pays via Venmo after service',
+  'Pays by card / invoice',
+  'Net 15 — commercial / HOA billing',
+  'Net 30 — commercial / HOA billing',
+] as const;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -269,6 +293,11 @@ export const api = {
     request<ServiceCatalogItem>(`/api/v1/catalog/${id}`, {
       method: 'DELETE',
     }),
+
+  geocodeSearch: (q: string) =>
+    request<{ items: AddressSuggestion[] }>(
+      `/api/v1/geocode/search?q=${encodeURIComponent(q)}`,
+    ),
 };
 
 export function formatCents(cents: number): string {

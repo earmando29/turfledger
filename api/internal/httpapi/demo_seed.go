@@ -60,7 +60,7 @@ func (s *Server) seedDemoCRMIfEmpty(ctx context.Context, orgID, actorUserID uuid
 		Phone:            strPtr("512-555-0142"),
 		Email:            strPtr("elena.morales@example.com"),
 		PreferredContact: sqlc.ContactMethodSms,
-		BillingNotes:     strPtr("Pays via Zelle after every 2nd cut; prefers text receipt."),
+		BillingNotes:     strPtr("Pays via Zelle after service"),
 	})
 	if err != nil {
 		return err
@@ -92,7 +92,7 @@ func (s *Server) seedDemoCRMIfEmpty(ctx context.Context, orgID, actorUserID uuid
 		Phone:            strPtr("512-555-0198"),
 		Email:            strPtr("marcus@vancerentals.example.com"),
 		PreferredContact: sqlc.ContactMethodEmail,
-		BillingNotes:     strPtr("Writes one monthly check covering both rental houses; include check # photo."),
+		BillingNotes:     strPtr("Pays by check monthly / multi-cut"),
 	})
 	if err != nil {
 		return err
@@ -140,7 +140,7 @@ func (s *Server) seedDemoCRMIfEmpty(ctx context.Context, orgID, actorUserID uuid
 		Phone:            strPtr("512-555-0174"),
 		Email:            strPtr("sandra.k@example.com"),
 		PreferredContact: sqlc.ContactMethodCall,
-		BillingNotes:     strPtr("Leaves cash envelope under front doormat on service days."),
+		BillingNotes:     strPtr("Leaves cash envelope at door"),
 	})
 	if err != nil {
 		return err
@@ -170,7 +170,7 @@ func (s *Server) seedDemoCRMIfEmpty(ctx context.Context, orgID, actorUserID uuid
 		Phone:            strPtr("512-555-0163"),
 		Email:            strPtr("patel.family@example.com"),
 		PreferredContact: sqlc.ContactMethodSms,
-		BillingNotes:     strPtr("Venmo @dpatel — paused while backyard irrigation is repaired."),
+		BillingNotes:     strPtr("Pays via Venmo after service"),
 	})
 	if err != nil {
 		return err

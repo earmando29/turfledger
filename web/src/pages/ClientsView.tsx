@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -9,6 +9,8 @@ import {
   Copy,
   Home,
   KeyRound,
+  Loader2,
+  MapPin,
   MessageSquare,
   Navigation,
   PauseCircle,
@@ -22,9 +24,11 @@ import {
 } from 'lucide-react';
 import {
   api,
+  BILLING_NOTE_PRESETS,
   dollarsToCents,
   formatCents,
   WEEKDAYS,
+  type AddressSuggestion,
   type ClientRecord,
   type ContactMethod,
   type PropertyRecord,
@@ -659,6 +663,147 @@ export function ClientsView() {
 // MODALS
 // ============================================================
 
+function AddressAutocompleteInput({
+  value,
+  onChange,
+  onSelect,
+  required = false,
+  placeholder = 'Start typing street address…',
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  onSelect: (suggestion: AddressSuggestion) => void;
+  required?: boolean;
+  placeholder?: string;
+}) {
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const justSelectedRef = useRef(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    if (justSelectedRef.current) {
+      justSelectedRef.current = false;
+      return;
+    }
+    const q = value.trim();
+    if (q.length < 3) {
+      setSuggestions([]);
+      setOpen(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const res = await api.geocodeSearch(q);
+        if (!cancelled) {
+          setSuggestions(res.items);
+          setActiveIdx(-1);
+          setOpen(res.items.length > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setSuggestions([]);
+          setOpen(false);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 280);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [value]);
+
+  function pick(item: AddressSuggestion) {
+    justSelectedRef.current = true;
+    setOpen(false);
+    setSuggestions([]);
+    onSelect(item);
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (!open || suggestions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((i) => (i + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+    } else if (e.key === 'Enter' && activeIdx >= 0) {
+      e.preventDefault();
+      pick(suggestions[activeIdx]);
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    }
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <div className="relative">
+        <MapPin className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          required={required}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={() => {
+            if (suggestions.length > 0) setOpen(true);
+          }}
+          onKeyDown={handleKeyDown}
+          autoComplete="off"
+          placeholder={placeholder}
+          className="w-full h-11 rounded-xl border border-slate-300 pl-9 pr-9 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+        />
+        {loading && (
+          <Loader2 className="h-4 w-4 text-emerald-700 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+        )}
+      </div>
+
+      {open && suggestions.length > 0 && (
+        <ul className="absolute z-30 mt-1 w-full bg-white rounded-xl border border-slate-300 shadow-lg overflow-hidden divide-y divide-slate-100 max-h-60 overflow-y-auto">
+          {suggestions.map((item, idx) => (
+            <li key={`${item.display}-${idx}`}>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pick(item);
+                }}
+                className={`w-full text-left px-3.5 py-2.5 text-sm flex items-start gap-2.5 transition ${
+                  idx === activeIdx ? 'bg-emerald-50 text-[#14532d]' : 'hover:bg-slate-50 text-slate-800'
+                }`}
+              >
+                <MapPin className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">{item.address_line1}</div>
+                  <div className="text-xs text-slate-500 truncate">
+                    {[item.city, item.state, item.postal_code].filter(Boolean).join(', ')}
+                  </div>
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ClientFormModal({
   initial,
   onClose,
@@ -676,8 +821,31 @@ function ClientFormModal({
     initial?.preferred_contact ?? 'sms',
   );
   const [billingNotes, setBillingNotes] = useState(initial?.billing_notes ?? '');
+
+  // Optional initial property fields when creating a brand-new client
+  const [address1, setAddress1] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [lat, setLat] = useState<number | null>(null);
+  const [lng, setLng] = useState<number | null>(null);
+  const [rateDollars, setRateDollars] = useState('60.00');
+
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const hasLegacyBillingNote =
+    Boolean(initial?.billing_notes) &&
+    !BILLING_NOTE_PRESETS.includes(initial!.billing_notes as (typeof BILLING_NOTE_PRESETS)[number]);
+
+  function handleAddressSelect(s: AddressSuggestion) {
+    setAddress1(s.address_line1);
+    if (s.city) setCity(s.city);
+    if (s.state) setState(s.state);
+    if (s.postal_code) setPostalCode(s.postal_code);
+    setLat(s.lat || null);
+    setLng(s.lng || null);
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -695,6 +863,28 @@ function ClientFormModal({
       const saved = initial
         ? await api.updateClient(initial.id, payload)
         : await api.createClient(payload);
+
+      // If creating a new client and an address was provided, create their first property automatically.
+      if (!initial && address1.trim() !== '') {
+        if (!city.trim() || !state.trim() || !postalCode.trim()) {
+          setErr('Client created, but please complete City, State, and ZIP to save the property.');
+          onSaved(saved);
+          return;
+        }
+        await api.createProperty(saved.id, {
+          label: 'Main Residence',
+          address_line1: address1,
+          city,
+          state,
+          postal_code: postalCode,
+          lat,
+          lng,
+          has_dog_warning: false,
+          default_rate_cents: dollarsToCents(rateDollars),
+          status: 'active',
+        });
+      }
+
       onSaved(saved);
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Failed to save client');
@@ -761,15 +951,95 @@ function ClientFormModal({
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Billing Notes</label>
-          <textarea
-            rows={2}
+          <label className="block text-sm font-semibold mb-1">Billing Preference</label>
+          <select
             value={billingNotes}
             onChange={(e) => setBillingNotes(e.target.value)}
-            placeholder="Pays monthly by check, prefers Zelle receipts…"
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
-          />
+            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
+          >
+            <option value="">Standard (Pay per cut)</option>
+            {hasLegacyBillingNote && (
+              <option value={initial!.billing_notes!}>{initial!.billing_notes}</option>
+            )}
+            {BILLING_NOTE_PRESETS.map((preset) => (
+              <option key={preset} value={preset}>
+                {preset}
+              </option>
+            ))}
+          </select>
         </div>
+
+        {/* Optional first property with live address autocomplete during New Client creation */}
+        {!initial && (
+          <div className="pt-3 border-t border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[#0f1f17]">
+                Primary Property Address (optional)
+              </span>
+              {lat != null && lng != null && (
+                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  GPS pin saved
+                </span>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Street Address (autocomplete)
+              </label>
+              <AddressAutocompleteInput
+                value={address1}
+                onChange={(v) => {
+                  setAddress1(v);
+                  setLat(null);
+                  setLng(null);
+                }}
+                onSelect={handleAddressSelect}
+                placeholder="Start typing 1428 Cedar Ridge…"
+              />
+            </div>
+            {address1.trim() !== '' && (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    required
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="City *"
+                    className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                  <input
+                    required
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    placeholder="State *"
+                    className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                  <input
+                    required
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    placeholder="ZIP *"
+                    className="h-11 rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Standard Cut Rate ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={rateDollars}
+                    onChange={(e) => setRateDollars(e.target.value)}
+                    className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-mono"
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         <button
           type="submit"
           disabled={saving}
@@ -799,6 +1069,8 @@ function PropertyFormModal({
   const [city, setCity] = useState(initial?.city ?? '');
   const [state, setState] = useState(initial?.state ?? '');
   const [postalCode, setPostalCode] = useState(initial?.postal_code ?? '');
+  const [lat, setLat] = useState<number | null>(initial?.lat ?? null);
+  const [lng, setLng] = useState<number | null>(initial?.lng ?? null);
   const [rateDollars, setRateDollars] = useState(
     initial ? (initial.default_rate_cents / 100).toFixed(2) : '60.00',
   );
@@ -813,6 +1085,15 @@ function PropertyFormModal({
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  function handleAddressSelect(s: AddressSuggestion) {
+    setAddress1(s.address_line1);
+    if (s.city) setCity(s.city);
+    if (s.state) setState(s.state);
+    if (s.postal_code) setPostalCode(s.postal_code);
+    setLat(s.lat || null);
+    setLng(s.lng || null);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setErr(null);
@@ -825,6 +1106,8 @@ function PropertyFormModal({
         city,
         state,
         postal_code: postalCode,
+        lat,
+        lng,
         gate_code: gateCode,
         has_dog_warning: hasDogWarning,
         hazard_notes: hazardNotes,
@@ -874,13 +1157,24 @@ function PropertyFormModal({
           </div>
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Street Address *</label>
-          <input
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-sm font-semibold">Street Address *</label>
+            {lat != null && lng != null && (
+              <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                GPS pin saved
+              </span>
+            )}
+          </div>
+          <AddressAutocompleteInput
             required
             value={address1}
-            onChange={(e) => setAddress1(e.target.value)}
-            placeholder="1428 Cedar Ridge Dr"
-            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
+            onChange={(v) => {
+              setAddress1(v);
+              setLat(null);
+              setLng(null);
+            }}
+            onSelect={handleAddressSelect}
+            placeholder="Start typing 1428 Cedar Ridge Dr…"
           />
         </div>
         <div>
