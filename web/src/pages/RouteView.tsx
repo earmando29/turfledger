@@ -1327,7 +1327,19 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                 )}
 
                 {house.allPaid && (
-                  <p className="text-[11px] text-slate-500 px-0.5">{t('route.paidReopenHint')}</p>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 px-0.5 flex-wrap">
+                    <span>{t('route.paidReopenHint')}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.history.pushState(null, '', `/ledger?client=${p.client_id}`);
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }}
+                      className="font-semibold text-[#15803d] hover:underline shrink-0"
+                    >
+                      {t('route.openInLedgerBtn')}
+                    </button>
+                  </div>
                 )}
               </div>
             );
