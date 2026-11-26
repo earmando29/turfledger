@@ -42,18 +42,28 @@ ORDER BY created_at DESC;
 SELECT
     m.*,
     p.label AS property_label,
+    p.address_line1 AS property_address,
     p.city AS property_city,
     p.state AS property_state,
-    j.scheduled_date AS job_date
+    c.full_name AS client_name,
+    j.scheduled_date AS job_date,
+    j.schedule_id AS job_schedule_id,
+    COALESCE(
+        s.title,
+        (SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1),
+        ''
+    )::TEXT AS job_title
 FROM media_attachments m
 LEFT JOIN properties p ON p.id = m.property_id AND p.organization_id = m.organization_id
+LEFT JOIN clients c ON c.id = p.client_id AND c.organization_id = m.organization_id
 LEFT JOIN jobs j ON j.id = m.job_id AND j.organization_id = m.organization_id
+LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = m.organization_id
 WHERE m.organization_id = $1
-  AND m.is_portfolio_featured = TRUE
+  AND (sqlc.arg(include_unfeatured)::BOOLEAN OR m.is_portfolio_featured = TRUE)
   AND m.category IN ('before', 'after')
   AND m.deleted_at IS NULL
-ORDER BY m.created_at DESC
-LIMIT 120;
+ORDER BY COALESCE(j.scheduled_date, m.created_at::DATE) DESC, p.address_line1 ASC, m.created_at ASC
+LIMIT 200;
 
 -- name: UpdateMediaAttachment :one
 UPDATE media_attachments

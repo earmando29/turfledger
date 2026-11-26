@@ -259,9 +259,13 @@ export interface MediaAttachmentItem {
   thumb_url: string;
   full_url: string;
   property_label?: string | null;
+  property_address?: string | null;
   property_city?: string | null;
   property_state?: string | null;
+  client_name?: string | null;
   job_date?: string | null;
+  job_title?: string | null;
+  job_is_recurring?: boolean | null;
 }
 
 export interface JobLineItem {
@@ -818,7 +822,8 @@ export const api = {
     request<{ items: MediaAttachmentItem[] }>(`/api/v1/jobs/${jobId}/media`),
   listPaymentMedia: (paymentId: string) =>
     request<{ items: MediaAttachmentItem[] }>(`/api/v1/payments/${paymentId}/media`),
-  listPortfolio: () => request<{ items: MediaAttachmentItem[] }>('/api/v1/portfolio'),
+  listPortfolio: (scope: 'featured' | 'all' = 'all') =>
+    request<{ items: MediaAttachmentItem[] }>(`/api/v1/portfolio?scope=${scope}`),
   updateMedia: (
     id: string,
     body: { category?: MediaCategory; is_portfolio_featured?: boolean; caption?: string },

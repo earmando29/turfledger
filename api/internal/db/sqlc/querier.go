@@ -106,7 +106,7 @@ type Querier interface {
 	ListMediaByJob(ctx context.Context, arg ListMediaByJobParams) ([]MediaAttachment, error)
 	ListMediaByPayment(ctx context.Context, arg ListMediaByPaymentParams) ([]MediaAttachment, error)
 	ListPendingImportResolutions(ctx context.Context, organizationID uuid.UUID) ([]ImportResolutionItem, error)
-	ListPortfolioMedia(ctx context.Context, organizationID uuid.UUID) ([]ListPortfolioMediaRow, error)
+	ListPortfolioMedia(ctx context.Context, arg ListPortfolioMediaParams) ([]ListPortfolioMediaRow, error)
 	// ============================================================
 	// PROPERTIES (MULTI-PROPERTY PER CLIENT)
 	// ============================================================

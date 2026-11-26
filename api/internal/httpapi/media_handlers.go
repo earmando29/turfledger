@@ -36,9 +36,13 @@ type mediaAttachmentDTO struct {
 	ThumbURL            string              `json:"thumb_url"`
 	FullURL             string              `json:"full_url"`
 	PropertyLabel       *string             `json:"property_label,omitempty"`
+	PropertyAddress     *string             `json:"property_address,omitempty"`
 	PropertyCity        *string             `json:"property_city,omitempty"`
 	PropertyState       *string             `json:"property_state,omitempty"`
+	ClientName          *string             `json:"client_name,omitempty"`
 	JobDate             *string             `json:"job_date,omitempty"`
+	JobTitle            *string             `json:"job_title,omitempty"`
+	JobIsRecurring      *bool               `json:"job_is_recurring,omitempty"`
 }
 
 func toMediaDTO(m sqlc.MediaAttachment) mediaAttachmentDTO {
@@ -367,7 +371,11 @@ func (s *Server) handleListPaymentMedia(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleListPortfolio(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
-	rows, err := s.queries.ListPortfolioMedia(r.Context(), p.OrganizationID)
+	includeAll := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "all")
+	rows, err := s.queries.ListPortfolioMedia(r.Context(), sqlc.ListPortfolioMediaParams{
+		OrganizationID:    p.OrganizationID,
+		IncludeUnfeatured: includeAll,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to list portfolio gallery")
 		return
@@ -396,12 +404,19 @@ func (s *Server) handleListPortfolio(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:           row.CreatedAt,
 		})
 		dto.PropertyLabel = row.PropertyLabel
+		dto.PropertyAddress = row.PropertyAddress
 		dto.PropertyCity = row.PropertyCity
 		dto.PropertyState = row.PropertyState
+		dto.ClientName = row.ClientName
 		if row.JobDate.Valid {
 			d := row.JobDate.Time.Format("2006-01-02")
 			dto.JobDate = &d
 		}
+		if t := strings.TrimSpace(row.JobTitle); t != "" {
+			dto.JobTitle = &t
+		}
+		isRec := row.JobScheduleID.Valid
+		dto.JobIsRecurring = &isRec
 		items = append(items, dto)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

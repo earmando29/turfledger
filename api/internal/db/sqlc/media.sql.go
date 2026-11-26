@@ -276,19 +276,34 @@ const listPortfolioMedia = `-- name: ListPortfolioMedia :many
 SELECT
     m.id, m.organization_id, m.job_id, m.payment_id, m.property_id, m.category, m.is_portfolio_featured, m.storage_key, m.thumb_key, m.mime_type, m.size_bytes, m.sha256_hex, m.captured_at, m.gps_lat, m.gps_lng, m.caption, m.uploaded_by_user_id, m.deleted_at, m.created_at,
     p.label AS property_label,
+    p.address_line1 AS property_address,
     p.city AS property_city,
     p.state AS property_state,
-    j.scheduled_date AS job_date
+    c.full_name AS client_name,
+    j.scheduled_date AS job_date,
+    j.schedule_id AS job_schedule_id,
+    COALESCE(
+        s.title,
+        (SELECT li.description FROM job_line_items li WHERE li.job_id = j.id ORDER BY li.sort_order ASC, li.created_at ASC LIMIT 1),
+        ''
+    )::TEXT AS job_title
 FROM media_attachments m
 LEFT JOIN properties p ON p.id = m.property_id AND p.organization_id = m.organization_id
+LEFT JOIN clients c ON c.id = p.client_id AND c.organization_id = m.organization_id
 LEFT JOIN jobs j ON j.id = m.job_id AND j.organization_id = m.organization_id
+LEFT JOIN service_schedules s ON s.id = j.schedule_id AND s.organization_id = m.organization_id
 WHERE m.organization_id = $1
-  AND m.is_portfolio_featured = TRUE
+  AND ($2::BOOLEAN OR m.is_portfolio_featured = TRUE)
   AND m.category IN ('before', 'after')
   AND m.deleted_at IS NULL
-ORDER BY m.created_at DESC
-LIMIT 120
+ORDER BY COALESCE(j.scheduled_date, m.created_at::DATE) DESC, p.address_line1 ASC, m.created_at ASC
+LIMIT 200
 `
+
+type ListPortfolioMediaParams struct {
+	OrganizationID    uuid.UUID `json:"organization_id"`
+	IncludeUnfeatured bool      `json:"include_unfeatured"`
+}
 
 type ListPortfolioMediaRow struct {
 	ID                  uuid.UUID     `json:"id"`
@@ -311,13 +326,17 @@ type ListPortfolioMediaRow struct {
 	DeletedAt           *time.Time    `json:"deleted_at"`
 	CreatedAt           time.Time     `json:"created_at"`
 	PropertyLabel       *string       `json:"property_label"`
+	PropertyAddress     *string       `json:"property_address"`
 	PropertyCity        *string       `json:"property_city"`
 	PropertyState       *string       `json:"property_state"`
+	ClientName          *string       `json:"client_name"`
 	JobDate             pgtype.Date   `json:"job_date"`
+	JobScheduleID       uuid.NullUUID `json:"job_schedule_id"`
+	JobTitle            string        `json:"job_title"`
 }
 
-func (q *Queries) ListPortfolioMedia(ctx context.Context, organizationID uuid.UUID) ([]ListPortfolioMediaRow, error) {
-	rows, err := q.db.Query(ctx, listPortfolioMedia, organizationID)
+func (q *Queries) ListPortfolioMedia(ctx context.Context, arg ListPortfolioMediaParams) ([]ListPortfolioMediaRow, error) {
+	rows, err := q.db.Query(ctx, listPortfolioMedia, arg.OrganizationID, arg.IncludeUnfeatured)
 	if err != nil {
 		return nil, err
 	}
@@ -346,9 +365,13 @@ func (q *Queries) ListPortfolioMedia(ctx context.Context, organizationID uuid.UU
 			&i.DeletedAt,
 			&i.CreatedAt,
 			&i.PropertyLabel,
+			&i.PropertyAddress,
 			&i.PropertyCity,
 			&i.PropertyState,
+			&i.ClientName,
 			&i.JobDate,
+			&i.JobScheduleID,
+			&i.JobTitle,
 		); err != nil {
 			return nil, err
 		}
