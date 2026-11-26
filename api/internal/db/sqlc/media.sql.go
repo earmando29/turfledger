@@ -279,7 +279,9 @@ SELECT
     p.address_line1 AS property_address,
     p.city AS property_city,
     p.state AS property_state,
+    p.postal_code AS property_postal_code,
     c.full_name AS client_name,
+    c.phone AS client_phone,
     j.scheduled_date AS job_date,
     j.schedule_id AS job_schedule_id,
     COALESCE(
@@ -297,7 +299,7 @@ WHERE m.organization_id = $1
   AND m.category IN ('before', 'after')
   AND m.deleted_at IS NULL
 ORDER BY COALESCE(j.scheduled_date, m.created_at::DATE) DESC, p.address_line1 ASC, m.created_at ASC
-LIMIT 200
+LIMIT 500
 `
 
 type ListPortfolioMediaParams struct {
@@ -329,7 +331,9 @@ type ListPortfolioMediaRow struct {
 	PropertyAddress     *string       `json:"property_address"`
 	PropertyCity        *string       `json:"property_city"`
 	PropertyState       *string       `json:"property_state"`
+	PropertyPostalCode  *string       `json:"property_postal_code"`
 	ClientName          *string       `json:"client_name"`
+	ClientPhone         *string       `json:"client_phone"`
 	JobDate             pgtype.Date   `json:"job_date"`
 	JobScheduleID       uuid.NullUUID `json:"job_schedule_id"`
 	JobTitle            string        `json:"job_title"`
@@ -368,7 +372,9 @@ func (q *Queries) ListPortfolioMedia(ctx context.Context, arg ListPortfolioMedia
 			&i.PropertyAddress,
 			&i.PropertyCity,
 			&i.PropertyState,
+			&i.PropertyPostalCode,
 			&i.ClientName,
+			&i.ClientPhone,
 			&i.JobDate,
 			&i.JobScheduleID,
 			&i.JobTitle,

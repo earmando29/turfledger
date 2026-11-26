@@ -1241,10 +1241,11 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                       <button
                         type="button"
                         disabled={statusMutation.isPending || house.allPaid}
+                        title={house.allPaid ? t('route.paidReopenHint') : undefined}
                         onClick={() =>
                           statusMutation.mutate({ id: onlyJob.id, status: 'scheduled' })
                         }
-                        className="h-12 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        className="h-12 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <RotateCcw className="h-4 w-4" />
                         {t('route.reopenBtn')}
@@ -1323,6 +1324,10 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                       </button>
                     )}
                   </div>
+                )}
+
+                {house.allPaid && (
+                  <p className="text-[11px] text-slate-500 px-0.5">{t('route.paidReopenHint')}</p>
                 )}
               </div>
             );

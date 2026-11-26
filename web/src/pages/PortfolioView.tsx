@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api, type MediaAttachmentItem, type MediaCategory } from '../lib/api';
+import { addDaysLocal, api, toISODateLocal, type MediaAttachmentItem, type MediaCategory } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 interface JobPhotoGroup {
@@ -30,6 +30,7 @@ interface JobPhotoGroup {
 interface ResidencePhotoGroup {
   residenceKey: string;
   clientName: string;
+  clientPhone: string;
   address: string;
   propertyLabel: string;
   cityState: string;
@@ -42,13 +43,21 @@ interface DayPhotoGroup {
   totalPhotos: number;
 }
 
+type TimeRangePreset = 'all' | '7d' | '30d' | 'month' | 'custom';
+type JobTypeFilter = 'all' | 'lawn_care' | 'one_off';
+
 export function PortfolioView() {
   const qc = useQueryClient();
   const { t, locale } = useI18n();
   const dateLocale = locale === 'es' ? 'es-US' : 'en-US';
+  const todayISO = toISODateLocal(new Date());
 
   const [scope, setScope] = useState<'all' | 'featured'>('all');
   const [filter, setFilter] = useState<'all' | 'before' | 'after'>('all');
+  const [jobTypeFilter, setJobTypeFilter] = useState<JobTypeFilter>('all');
+  const [timeRange, setTimeRange] = useState<TimeRangePreset>('all');
+  const [customFrom, setCustomFrom] = useState(() => addDaysLocal(todayISO, -30));
+  const [customTo, setCustomTo] = useState(todayISO);
   const [search, setSearch] = useState('');
   const [editingPhoto, setEditingPhoto] = useState<MediaAttachmentItem | null>(null);
   const [editCategory, setEditCategory] = useState<MediaCategory>('after');
@@ -103,31 +112,62 @@ export function PortfolioView() {
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+    const min7d = addDaysLocal(todayISO, -6);
+    const min30d = addDaysLocal(todayISO, -29);
+    const monthPrefix = todayISO.slice(0, 7); // YYYY-MM
+
     return allItems.filter((item) => {
       if (filter !== 'all' && item.category !== filter) return false;
+      if (jobTypeFilter === 'lawn_care' && !item.job_is_recurring) return false;
+      if (jobTypeFilter === 'one_off' && item.job_is_recurring) return false;
+
+      const itemDate = item.job_date || (item.captured_at || item.created_at).slice(0, 10);
+      if (timeRange === '7d' && itemDate < min7d) return false;
+      if (timeRange === '30d' && itemDate < min30d) return false;
+      if (timeRange === 'month' && !itemDate.startsWith(monthPrefix)) return false;
+      if (timeRange === 'custom') {
+        if (customFrom && itemDate < customFrom) return false;
+        if (customTo && itemDate > customTo) return false;
+      }
+
       if (!q) return true;
       const haystack = [
         item.client_name,
+        item.client_phone,
         item.property_address,
         item.property_label,
         item.property_city,
+        item.property_state,
+        item.property_postal_code,
         item.job_title,
         item.caption,
-        item.job_date,
+        itemDate,
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
-      return haystack.includes(q);
+      if (haystack.includes(q)) return true;
+      if (qDigits.length >= 3 && item.client_phone) {
+        const phoneDigits = item.client_phone.replace(/\D/g, '');
+        if (phoneDigits.includes(qDigits)) return true;
+      }
+      return false;
     });
-  }, [allItems, filter, search]);
+  }, [allItems, filter, jobTypeFilter, timeRange, customFrom, customTo, search, todayISO]);
 
   // Group cleanly by Day -> Residence -> Job -> Before / After
   const dayGroups: DayPhotoGroup[] = useMemo(() => {
     const dayMap = new Map<string, Map<string, Map<string, JobPhotoGroup>>>();
     const resMeta = new Map<
       string,
-      { clientName: string; address: string; propertyLabel: string; cityState: string }
+      {
+        clientName: string;
+        clientPhone: string;
+        address: string;
+        propertyLabel: string;
+        cityState: string;
+      }
     >();
 
     for (const item of filteredItems) {
@@ -138,6 +178,7 @@ export function PortfolioView() {
       if (!resMeta.has(resKey)) {
         resMeta.set(resKey, {
           clientName: item.client_name || t('portfolio.yardWorkFallback'),
+          clientPhone: item.client_phone || '',
           address: item.property_address || '',
           propertyLabel: item.property_label || '',
           cityState: [item.property_city, item.property_state].filter(Boolean).join(', '),
@@ -348,28 +389,91 @@ export function PortfolioView() {
           </div>
         </div>
 
-        <div className="flex gap-1.5">
-          {(
-            [
-              ['all', `${t('portfolio.filterAll')} (${allItems.length})`],
-              ['before', t('media.catBefore')],
-              ['after', t('media.catAfter')],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setFilter(val)}
-              className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${
-                filter === val
-                  ? 'bg-[#14532d] text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Photo Type, Job Type (Lawn Care vs One-Off), and Time Frame Filters */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1">
+            {(
+              [
+                ['all', `${t('portfolio.filterAll')} (${filteredItems.length})`],
+                ['before', t('media.catBefore')],
+                ['after', t('media.catAfter')],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setFilter(val)}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition ${
+                  filter === val
+                    ? 'bg-[#14532d] text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-1">
+            {(
+              [
+                ['all', t('portfolio.jobTypeAll')],
+                ['lawn_care', t('jobType.lawnCare')],
+                ['one_off', t('jobType.oneOff')],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setJobTypeFilter(val)}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition ${
+                  jobTypeFilter === val
+                    ? val === 'one_off'
+                      ? 'bg-violet-700 text-white'
+                      : 'bg-emerald-700 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={timeRange}
+            onChange={(e) => setTimeRange(e.target.value as TimeRangePreset)}
+            className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+          >
+            <option value="all">{t('portfolio.timeAll')}</option>
+            <option value="7d">{t('portfolio.time7d')}</option>
+            <option value="30d">{t('portfolio.time30d')}</option>
+            <option value="month">{t('portfolio.timeMonth')}</option>
+            <option value="custom">{t('portfolio.timeCustom')}</option>
+          </select>
         </div>
+
+        {timeRange === 'custom' && (
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <label className="text-[11px] font-semibold text-slate-600 space-y-1">
+              <span>{t('portfolio.fromDate')}</span>
+              <input
+                type="date"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="w-full h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+              />
+            </label>
+            <label className="text-[11px] font-semibold text-slate-600 space-y-1">
+              <span>{t('portfolio.toDate')}</span>
+              <input
+                type="date"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+                className="w-full h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+              />
+            </label>
+          </div>
+        )}
       </div>
 
       {/* Grouped Timeline: Day -> Residence -> Job -> Before / After */}
@@ -414,6 +518,11 @@ export function PortfolioView() {
                       <div className="font-bold text-sm sm:text-base text-[#0f1f17] flex items-center gap-1.5 truncate">
                         <Home className="h-4 w-4 text-[#14532d] shrink-0" />
                         <span className="truncate">{res.clientName}</span>
+                        {res.clientPhone && (
+                          <span className="text-xs font-normal text-slate-500 shrink-0">
+                            · {res.clientPhone}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-600 truncate">
                         {res.propertyLabel ? `${res.propertyLabel} · ` : ''}

@@ -45,7 +45,9 @@ SELECT
     p.address_line1 AS property_address,
     p.city AS property_city,
     p.state AS property_state,
+    p.postal_code AS property_postal_code,
     c.full_name AS client_name,
+    c.phone AS client_phone,
     j.scheduled_date AS job_date,
     j.schedule_id AS job_schedule_id,
     COALESCE(
@@ -63,7 +65,7 @@ WHERE m.organization_id = $1
   AND m.category IN ('before', 'after')
   AND m.deleted_at IS NULL
 ORDER BY COALESCE(j.scheduled_date, m.created_at::DATE) DESC, p.address_line1 ASC, m.created_at ASC
-LIMIT 200;
+LIMIT 500;
 
 -- name: UpdateMediaAttachment :one
 UPDATE media_attachments

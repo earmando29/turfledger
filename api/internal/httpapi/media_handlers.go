@@ -39,7 +39,9 @@ type mediaAttachmentDTO struct {
 	PropertyAddress     *string             `json:"property_address,omitempty"`
 	PropertyCity        *string             `json:"property_city,omitempty"`
 	PropertyState       *string             `json:"property_state,omitempty"`
+	PropertyPostalCode  *string             `json:"property_postal_code,omitempty"`
 	ClientName          *string             `json:"client_name,omitempty"`
+	ClientPhone         *string             `json:"client_phone,omitempty"`
 	JobDate             *string             `json:"job_date,omitempty"`
 	JobTitle            *string             `json:"job_title,omitempty"`
 	JobIsRecurring      *bool               `json:"job_is_recurring,omitempty"`
@@ -407,7 +409,9 @@ func (s *Server) handleListPortfolio(w http.ResponseWriter, r *http.Request) {
 		dto.PropertyAddress = row.PropertyAddress
 		dto.PropertyCity = row.PropertyCity
 		dto.PropertyState = row.PropertyState
+		dto.PropertyPostalCode = row.PropertyPostalCode
 		dto.ClientName = row.ClientName
+		dto.ClientPhone = row.ClientPhone
 		if row.JobDate.Valid {
 			d := row.JobDate.Time.Format("2006-01-02")
 			dto.JobDate = &d

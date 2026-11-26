@@ -262,7 +262,9 @@ export interface MediaAttachmentItem {
   property_address?: string | null;
   property_city?: string | null;
   property_state?: string | null;
+  property_postal_code?: string | null;
   client_name?: string | null;
+  client_phone?: string | null;
   job_date?: string | null;
   job_title?: string | null;
   job_is_recurring?: boolean | null;
