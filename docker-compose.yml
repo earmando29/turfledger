@@ -71,7 +71,7 @@ services:
       - db_internal
       - edge_net
     healthcheck:
-      test: ["/turfledger", "healthcheck"]
+      test: ["CMD", "/turfledger", "healthcheck"]
       interval: 15s
       timeout: 3s
       retries: 3

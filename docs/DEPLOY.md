@@ -46,7 +46,7 @@ Pin the release version in `/opt/turfledger/.env`:
 
 ```bash
 cat <<'EOF' > /opt/turfledger/.env
-TURFLEDGER_VERSION=v1.0.0
+TURFLEDGER_VERSION=1.0.0
 EOF
 
 docker compose pull app
