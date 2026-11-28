@@ -28,15 +28,13 @@ openssl rand -hex 32 > secrets/app_enc_key.txt
 #    Route public hostname turf.peanutdevs.com -> http://turfledger-app:8080
 echo -n "YOUR_CLOUDFLARE_TUNNEL_TOKEN" > secrets/cf_tunnel_token.txt
 
-chmod 600 secrets/*.txt
+# Lock the secrets directory to root-only (700) and allow non-root containers (UID 70 / 65532) read-only access to their own mounted secret files
+chmod 700 secrets
+chmod 444 secrets/*.txt
 ```
 
-### C. Authenticate Docker to Private GHCR (Read-Only PAT)
-Because `earmando29/turfledger` is a **private** repo, create a GitHub Classic PAT (or fine-grained token) with **only `read:packages`** scope and log in once on the LXC:
-
-```bash
-echo "YOUR_READ_PACKAGES_PAT" | docker login ghcr.io -u earmando29 --password-stdin
-```
+### C. Public GHCR Pull (No Auth Required)
+Because `earmando29/turfledger` and its GHCR package are public, `docker compose pull` works without `docker login`. *(If you ever switch the package back to private, log in once with a read-only `read:packages` PAT.)*
 
 ---
 
