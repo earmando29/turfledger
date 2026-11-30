@@ -12,6 +12,7 @@ import (
 	"github.com/peanutdevs/turfledger/api/internal/config"
 	"github.com/peanutdevs/turfledger/api/internal/db/sqlc"
 	"github.com/peanutdevs/turfledger/api/internal/storage"
+	"github.com/peanutdevs/turfledger/api/internal/version"
 	"github.com/peanutdevs/turfledger/api/internal/webembed"
 	"golang.org/x/time/rate"
 )
@@ -179,8 +180,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"status": "ok",
-		"db":     "ok",
+		"status":  "ok",
+		"db":      "ok",
+		"version": version.Value,
 	})
 }
 

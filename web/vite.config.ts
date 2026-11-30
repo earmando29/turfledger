@@ -2,9 +2,21 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import fs from 'node:fs';
 import path from 'node:path';
 
+const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
+  version: string;
+};
+const rawAppVersion = process.env.APP_VERSION?.trim() || `v${pkg.version}`;
+const resolvedAppVersion = rawAppVersion.startsWith('v') || rawAppVersion.startsWith('edge')
+  ? rawAppVersion
+  : `v${rawAppVersion}`;
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(resolvedAppVersion),
+  },
   plugins: [
     react(),
     tailwindcss(),

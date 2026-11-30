@@ -17,9 +17,13 @@ export class ApiError extends Error {
   }
 }
 
+export const APP_VERSION: string =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v1.0.2';
+
 export interface AuthStatus {
   needs_bootstrap: boolean;
   demo_enabled: boolean;
+  version?: string;
 }
 
 export interface AuthSession {

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ShieldCheck, Sprout, Sparkles, Lock, ArrowRight, WifiOff, RefreshCw } from 'lucide-react';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, APP_VERSION } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { LanguageToggle, useI18n } from '../lib/i18n';
 
@@ -265,9 +265,12 @@ export function LoginPage() {
           )}
         </div>
 
-        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-500 text-center">
-          <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
-          <span>{t('auth.footerBadge')}</span>
+        <div className="mt-5 flex flex-col items-center justify-center gap-1 text-xs text-slate-500 text-center">
+          <div className="flex items-center justify-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+            <span>{t('auth.footerBadge')}</span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">TurfLedger {APP_VERSION}</span>
         </div>
       </div>
     </div>

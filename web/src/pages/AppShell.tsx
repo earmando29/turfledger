@@ -15,7 +15,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, APP_VERSION } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { LanguageToggle, useI18n } from '../lib/i18n';
 import { QUEUED_OFFLINE_EVENT, useOutboxStatus } from '../lib/outbox';
@@ -43,7 +43,7 @@ function parseRouteFromLocation(): { tab: Tab; security: boolean } {
 
 export function AppShell() {
   const qc = useQueryClient();
-  const { session, logout, refresh } = useAuth();
+  const { session, status, logout, refresh } = useAuth();
   const { t, locale } = useI18n();
   const initialRoute = parseRouteFromLocation();
   const [tab, setTab] = useState<Tab>(initialRoute.tab);
@@ -189,6 +189,13 @@ export function AppShell() {
   ];
 
   const dateLocale = locale === 'es' ? 'es-US' : 'en-US';
+  const serverVersion = status?.version;
+  const hasNewerServerVersion = Boolean(
+    serverVersion &&
+      serverVersion !== APP_VERSION &&
+      /^v\d+\.\d+\.\d+/.test(serverVersion) &&
+      /^v\d+\.\d+\.\d+/.test(APP_VERSION),
+  );
 
   return (
     <div className="min-h-dvh flex flex-col bg-[#f3f5f4] text-[#0f1f17]">
@@ -276,7 +283,8 @@ export function AppShell() {
                   <h2 className="text-lg font-bold">{t('sec.title')}</h2>
                   <p className="text-sm text-slate-600">
                     {session.user.email} · {t('sec.role')}:{' '}
-                    <span className="font-semibold uppercase">{session.role}</span>
+                    <span className="font-semibold uppercase">{session.role}</span> ·{' '}
+                    <span className="font-mono text-xs text-slate-500">{APP_VERSION}</span>
                   </p>
                 </div>
                 <button
@@ -478,6 +486,20 @@ export function AppShell() {
         ) : (
           <LedgerView />
         )}
+
+        <footer className="pt-4 pb-1 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-400">
+          <span className="font-mono font-medium">TurfLedger {APP_VERSION}</span>
+          {hasNewerServerVersion && serverVersion && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-300 px-2.5 py-0.5 text-[11px] font-semibold text-[#14532d] hover:bg-emerald-100"
+            >
+              <RefreshCw className="h-3 w-3" />
+              {t('shell.updateAvailable')} ({serverVersion}) · {t('shell.refreshApp')}
+            </button>
+          )}
+        </footer>
       </main>
 
       {/* Bottom Thumb Navigation */}

@@ -14,6 +14,7 @@ import (
 	"github.com/peanutdevs/turfledger/api/internal/audit"
 	"github.com/peanutdevs/turfledger/api/internal/crypto"
 	"github.com/peanutdevs/turfledger/api/internal/db/sqlc"
+	"github.com/peanutdevs/turfledger/api/internal/version"
 )
 
 const (
@@ -55,6 +56,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"needs_bootstrap": count == 0,
 		"demo_enabled":    s.cfg.DemoModeEnabled,
+		"version":         version.Value,
 	})
 }
 

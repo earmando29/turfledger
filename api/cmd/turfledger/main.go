@@ -22,11 +22,15 @@ import (
 	"github.com/peanutdevs/turfledger/api/internal/db/sqlc"
 	"github.com/peanutdevs/turfledger/api/internal/httpapi"
 	"github.com/peanutdevs/turfledger/api/internal/storage"
+	"github.com/peanutdevs/turfledger/api/internal/version"
 )
 
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "version", "--version", "-v":
+			fmt.Println(version.Value)
+			return
 		case "healthcheck":
 			os.Exit(runHealthcheck())
 		case "reset-password":

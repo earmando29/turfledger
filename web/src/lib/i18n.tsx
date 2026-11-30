@@ -65,6 +65,8 @@ const en = {
   'shell.syncNow': 'Sync now',
   'shell.syncing': 'Syncing…',
   'shell.savedOfflineNotice': 'Saved offline — will sync automatically when signal returns.',
+  'shell.updateAvailable': 'Update available',
+  'shell.refreshApp': 'Refresh',
 
   // Optional Photo Proof & Portfolio Gallery
   'media.photosBtn': 'Photos',
@@ -539,6 +541,8 @@ const es: Record<TranslationKey, string> = {
   'shell.syncNow': 'Sincronizar',
   'shell.syncing': 'Sincronizando…',
   'shell.savedOfflineNotice': 'Guardado sin conexión — se sincronizará automáticamente al volver la señal.',
+  'shell.updateAvailable': 'Actualización disponible',
+  'shell.refreshApp': 'Recargar',
 
   // Optional Photo Proof & Portfolio Gallery
   'media.photosBtn': 'Fotos',
