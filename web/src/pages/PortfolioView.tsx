@@ -16,7 +16,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { addDaysLocal, api, toISODateLocal, type MediaAttachmentItem, type MediaCategory } from '../lib/api';
+import {
+  addDaysLocal,
+  api,
+  capitalizeLocalizedDate,
+  formatPhoneDisplay,
+  toISODateLocal,
+  type MediaAttachmentItem,
+  type MediaCategory,
+} from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 interface JobPhotoGroup {
@@ -238,12 +246,13 @@ export function PortfolioView() {
   function formatDayHeading(iso: string): string {
     const [y, m, d] = iso.split('-').map(Number);
     if (!y || !m || !d) return iso;
-    return new Date(y, m - 1, d).toLocaleDateString(dateLocale, {
+    const raw = new Date(y, m - 1, d).toLocaleDateString(dateLocale, {
       weekday: 'short',
       month: 'short',
       day: 'numeric',
       year: 'numeric',
     });
+    return capitalizeLocalizedDate(raw, locale);
   }
 
   function renderPhotoTile(item: MediaAttachmentItem) {
@@ -520,7 +529,7 @@ export function PortfolioView() {
                         <span className="truncate">{res.clientName}</span>
                         {res.clientPhone && (
                           <span className="text-xs font-normal text-slate-500 shrink-0">
-                            · {res.clientPhone}
+                            · {formatPhoneDisplay(res.clientPhone)}
                           </span>
                         )}
                       </div>

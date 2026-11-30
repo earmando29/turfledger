@@ -176,6 +176,26 @@ export interface ActivePropertyOption {
   client_name: string;
 }
 
+export interface PropertyScheduleRecord {
+  id: string;
+  organization_id: string;
+  property_id: string;
+  title: string;
+  recurrence_kind: RecurrenceKind;
+  interval_days?: number | null;
+  day_of_week?: number | null;
+  anchor_date: string;
+  price_override_cents?: number | null;
+  is_active: boolean;
+  paused_until?: string | null;
+  effective_until?: string | null;
+}
+
+export interface PropertyDetailResponse {
+  property: PropertyRecord;
+  schedules: PropertyScheduleRecord[];
+}
+
 export interface ScheduleListItem {
   id: string;
   organization_id: string;
@@ -238,6 +258,7 @@ export interface RouteJobItem {
   service_notes?: string | null;
   schedule_title?: string | null;
   recurrence_kind?: RecurrenceKind | null;
+  schedule_interval_days?: number | null;
   paid_cents: number;
   balance_due_cents: number;
   payment_state: PaymentState;
@@ -602,6 +623,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ is_archived }),
     }),
+  getProperty: (propertyId: string) =>
+    request<PropertyDetailResponse>(`/api/v1/properties/${propertyId}`),
   createProperty: (clientId: string, body: UpsertPropertyInput) =>
     request<PropertyRecord>(`/api/v1/clients/${clientId}/properties`, {
       method: 'POST',
@@ -699,7 +722,16 @@ export const api = {
     });
     return res.data;
   },
-  rescheduleJob: async (id: string, body: { new_date: string; note?: string }) => {
+  rescheduleJob: async (
+    id: string,
+    body: {
+      new_date: string;
+      note?: string;
+      scope?: 'this_only' | 'this_and_future';
+      recurrence_kind?: RecurrenceKind;
+      interval_days?: number | null;
+    },
+  ) => {
     const res = await executeOrQueueMutation<RouteJobItem>({
       method: 'POST',
       path: `/api/v1/jobs/${id}/reschedule`,
@@ -895,6 +927,26 @@ export function addDaysLocal(isoDate: string, days: number): string {
   return toISODateLocal(dt);
 }
 
+/**
+ * Returns the soonest YYYY-MM-DD date on or after minISO whose weekday matches targetDow (0=Sun..6=Sat).
+ */
+export function nextDateForWeekday(targetDow: number, minISO: string): string {
+  const [y, m, d] = minISO.split('-').map(Number);
+  const base = new Date(y, m - 1, d);
+  const delta = (targetDow - base.getDay() + 7) % 7;
+  base.setDate(base.getDate() + delta);
+  return toISODateLocal(base);
+}
+
+/**
+ * Returns local weekday index (0=Sun..6=Sat) for a YYYY-MM-DD string, or null if invalid.
+ */
+export function weekdayFromISODate(isoDate: string): number | null {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]).getDay();
+}
+
 export function formatCents(cents: number): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -906,6 +958,55 @@ export function dollarsToCents(input: string): number {
   const num = Number.parseFloat(input);
   if (Number.isNaN(num) || num < 0) return 0;
   return Math.round(num * 100);
+}
+
+/**
+ * Formats a US phone number as (xxx) xxx-xxxx while typing without trapping backspace.
+ */
+export function formatUSPhoneInput(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    digits = digits.slice(1);
+  }
+  digits = digits.slice(0, 10);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
+/**
+ * Formats stored phone numbers as (xxx) xxx-xxxx for clean reading everywhere.
+ */
+export function formatPhoneDisplay(raw?: string | null): string {
+  if (!raw) return '';
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10) {
+    return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  }
+  return raw;
+}
+
+const LOWERCASE_DATE_WORDS_ES = new Set(['de', 'del', 'y', 'a', 'la', 'el']);
+
+/**
+ * Capitalizes localized weekday and month names (e.g., Spanish "lun, 26 nov" -> "Lun, 26 Nov")
+ * while preserving natural Spanish prepositions like "de" / "del".
+ */
+export function capitalizeLocalizedDate(raw: string, locale: 'en' | 'es'): string {
+  if (locale !== 'es' || !raw) return raw;
+  let seenWord = false;
+  return raw.replace(/\p{L}+/gu, (word) => {
+    const lower = word.toLowerCase();
+    const isFirst = !seenWord;
+    seenWord = true;
+    if (!isFirst && LOWERCASE_DATE_WORDS_ES.has(lower)) {
+      return lower;
+    }
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  });
 }
 
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;

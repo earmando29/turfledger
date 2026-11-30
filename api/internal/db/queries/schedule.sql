@@ -38,6 +38,11 @@ WHERE s.organization_id = $1
 SELECT * FROM service_schedules
 WHERE organization_id = $1 AND id = $2;
 
+-- name: ListSchedulesByProperty :many
+SELECT * FROM service_schedules
+WHERE organization_id = $1 AND property_id = $2
+ORDER BY is_active DESC, created_at ASC;
+
 -- name: CountSchedulesByOrg :one
 SELECT COUNT(*) FROM service_schedules WHERE organization_id = $1;
 
@@ -155,6 +160,7 @@ SELECT
     p.service_notes,
     s.title AS schedule_title,
     s.recurrence_kind,
+    s.interval_days AS schedule_interval_days,
     vb.paid_cents::BIGINT AS paid_cents,
     vb.balance_due_cents::BIGINT AS balance_due_cents,
     vb.payment_state::TEXT AS payment_state,
@@ -228,6 +234,39 @@ SET scheduled_date = $3,
     updated_at = now()
 WHERE organization_id = $1 AND id = $2
 RETURNING *;
+
+-- name: RescheduleJobWithAnchor :one
+UPDATE jobs
+SET scheduled_date = $3,
+    original_anchor_date = $4,
+    status = 'scheduled',
+    route_order = $5,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2
+RETURNING *;
+
+-- name: DeleteFutureScheduledJobsForSchedule :exec
+DELETE FROM jobs
+WHERE jobs.organization_id = $1
+  AND jobs.schedule_id = $2
+  AND jobs.status = 'scheduled'
+  AND jobs.scheduled_date >= sqlc.arg(from_date)::DATE
+  AND (sqlc.narg(exclude_job_id)::UUID IS NULL OR jobs.id <> sqlc.narg(exclude_job_id)::UUID)
+  AND NOT EXISTS (
+      SELECT 1 FROM payment_allocations pa WHERE pa.job_id = jobs.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM media_attachments ma WHERE ma.job_id = jobs.id AND ma.deleted_at IS NULL
+  );
+
+-- name: ExistsJobWithScheduleAnchor :one
+SELECT EXISTS (
+    SELECT 1 FROM jobs
+    WHERE organization_id = $1
+      AND schedule_id = $2
+      AND original_anchor_date = $3
+      AND id <> $4
+) AS exists_conflict;
 
 -- name: UpdateJobRouteOrder :exec
 UPDATE jobs

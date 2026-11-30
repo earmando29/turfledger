@@ -237,6 +237,67 @@ func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) 
 	return i, err
 }
 
+const deleteFutureScheduledJobsForSchedule = `-- name: DeleteFutureScheduledJobsForSchedule :exec
+DELETE FROM jobs
+WHERE jobs.organization_id = $1
+  AND jobs.schedule_id = $2
+  AND jobs.status = 'scheduled'
+  AND jobs.scheduled_date >= $3::DATE
+  AND ($4::UUID IS NULL OR jobs.id <> $4::UUID)
+  AND NOT EXISTS (
+      SELECT 1 FROM payment_allocations pa WHERE pa.job_id = jobs.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM media_attachments ma WHERE ma.job_id = jobs.id AND ma.deleted_at IS NULL
+  )
+`
+
+type DeleteFutureScheduledJobsForScheduleParams struct {
+	OrganizationID uuid.UUID     `json:"organization_id"`
+	ScheduleID     uuid.NullUUID `json:"schedule_id"`
+	FromDate       pgtype.Date   `json:"from_date"`
+	ExcludeJobID   uuid.NullUUID `json:"exclude_job_id"`
+}
+
+func (q *Queries) DeleteFutureScheduledJobsForSchedule(ctx context.Context, arg DeleteFutureScheduledJobsForScheduleParams) error {
+	_, err := q.db.Exec(ctx, deleteFutureScheduledJobsForSchedule,
+		arg.OrganizationID,
+		arg.ScheduleID,
+		arg.FromDate,
+		arg.ExcludeJobID,
+	)
+	return err
+}
+
+const existsJobWithScheduleAnchor = `-- name: ExistsJobWithScheduleAnchor :one
+SELECT EXISTS (
+    SELECT 1 FROM jobs
+    WHERE organization_id = $1
+      AND schedule_id = $2
+      AND original_anchor_date = $3
+      AND id <> $4
+) AS exists_conflict
+`
+
+type ExistsJobWithScheduleAnchorParams struct {
+	OrganizationID     uuid.UUID     `json:"organization_id"`
+	ScheduleID         uuid.NullUUID `json:"schedule_id"`
+	OriginalAnchorDate pgtype.Date   `json:"original_anchor_date"`
+	ID                 uuid.UUID     `json:"id"`
+}
+
+func (q *Queries) ExistsJobWithScheduleAnchor(ctx context.Context, arg ExistsJobWithScheduleAnchorParams) (bool, error) {
+	row := q.db.QueryRow(ctx, existsJobWithScheduleAnchor,
+		arg.OrganizationID,
+		arg.ScheduleID,
+		arg.OriginalAnchorDate,
+		arg.ID,
+	)
+	var exists_conflict bool
+	err := row.Scan(&exists_conflict)
+	return exists_conflict, err
+}
+
 const getJobByID = `-- name: GetJobByID :one
 SELECT id, organization_id, client_id, property_id, schedule_id, assigned_user_id, original_anchor_date, scheduled_date, route_order, status, is_waived, subtotal_cents, tax_rate_bps, tax_cents, total_cents, completion_notes, completed_at, completed_by_user_id, created_at, updated_at FROM jobs
 WHERE organization_id = $1 AND id = $2
@@ -640,6 +701,7 @@ SELECT
     p.service_notes,
     s.title AS schedule_title,
     s.recurrence_kind,
+    s.interval_days AS schedule_interval_days,
     vb.paid_cents::BIGINT AS paid_cents,
     vb.balance_due_cents::BIGINT AS balance_due_cents,
     vb.payment_state::TEXT AS payment_state,
@@ -702,6 +764,7 @@ type ListJobsByDateRangeRow struct {
 	ServiceNotes           *string         `json:"service_notes"`
 	ScheduleTitle          *string         `json:"schedule_title"`
 	RecurrenceKind         *RecurrenceKind `json:"recurrence_kind"`
+	ScheduleIntervalDays   *int32          `json:"schedule_interval_days"`
 	PaidCents              int64           `json:"paid_cents"`
 	BalanceDueCents        int64           `json:"balance_due_cents"`
 	PaymentState           string          `json:"payment_state"`
@@ -758,6 +821,7 @@ func (q *Queries) ListJobsByDateRange(ctx context.Context, arg ListJobsByDateRan
 			&i.ServiceNotes,
 			&i.ScheduleTitle,
 			&i.RecurrenceKind,
+			&i.ScheduleIntervalDays,
 			&i.PaidCents,
 			&i.BalanceDueCents,
 			&i.PaymentState,
@@ -964,6 +1028,52 @@ func (q *Queries) ListSchedulesByOrg(ctx context.Context, organizationID uuid.UU
 	return items, nil
 }
 
+const listSchedulesByProperty = `-- name: ListSchedulesByProperty :many
+SELECT id, organization_id, property_id, title, recurrence_kind, interval_days, day_of_week, anchor_date, price_override_cents, is_active, paused_until, effective_until, created_at, updated_at FROM service_schedules
+WHERE organization_id = $1 AND property_id = $2
+ORDER BY is_active DESC, created_at ASC
+`
+
+type ListSchedulesByPropertyParams struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	PropertyID     uuid.UUID `json:"property_id"`
+}
+
+func (q *Queries) ListSchedulesByProperty(ctx context.Context, arg ListSchedulesByPropertyParams) ([]ServiceSchedule, error) {
+	rows, err := q.db.Query(ctx, listSchedulesByProperty, arg.OrganizationID, arg.PropertyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ServiceSchedule{}
+	for rows.Next() {
+		var i ServiceSchedule
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.PropertyID,
+			&i.Title,
+			&i.RecurrenceKind,
+			&i.IntervalDays,
+			&i.DayOfWeek,
+			&i.AnchorDate,
+			&i.PriceOverrideCents,
+			&i.IsActive,
+			&i.PausedUntil,
+			&i.EffectiveUntil,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const materializeJobFromSchedule = `-- name: MaterializeJobFromSchedule :one
 
 INSERT INTO jobs (
@@ -1064,6 +1174,59 @@ func (q *Queries) RescheduleJob(ctx context.Context, arg RescheduleJobParams) (J
 		arg.OrganizationID,
 		arg.ID,
 		arg.ScheduledDate,
+		arg.RouteOrder,
+	)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.ClientID,
+		&i.PropertyID,
+		&i.ScheduleID,
+		&i.AssignedUserID,
+		&i.OriginalAnchorDate,
+		&i.ScheduledDate,
+		&i.RouteOrder,
+		&i.Status,
+		&i.IsWaived,
+		&i.SubtotalCents,
+		&i.TaxRateBps,
+		&i.TaxCents,
+		&i.TotalCents,
+		&i.CompletionNotes,
+		&i.CompletedAt,
+		&i.CompletedByUserID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const rescheduleJobWithAnchor = `-- name: RescheduleJobWithAnchor :one
+UPDATE jobs
+SET scheduled_date = $3,
+    original_anchor_date = $4,
+    status = 'scheduled',
+    route_order = $5,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2
+RETURNING id, organization_id, client_id, property_id, schedule_id, assigned_user_id, original_anchor_date, scheduled_date, route_order, status, is_waived, subtotal_cents, tax_rate_bps, tax_cents, total_cents, completion_notes, completed_at, completed_by_user_id, created_at, updated_at
+`
+
+type RescheduleJobWithAnchorParams struct {
+	OrganizationID     uuid.UUID   `json:"organization_id"`
+	ID                 uuid.UUID   `json:"id"`
+	ScheduledDate      pgtype.Date `json:"scheduled_date"`
+	OriginalAnchorDate pgtype.Date `json:"original_anchor_date"`
+	RouteOrder         int32       `json:"route_order"`
+}
+
+func (q *Queries) RescheduleJobWithAnchor(ctx context.Context, arg RescheduleJobWithAnchorParams) (Job, error) {
+	row := q.db.QueryRow(ctx, rescheduleJobWithAnchor,
+		arg.OrganizationID,
+		arg.ID,
+		arg.ScheduledDate,
+		arg.OriginalAnchorDate,
 		arg.RouteOrder,
 	)
 	var i Job

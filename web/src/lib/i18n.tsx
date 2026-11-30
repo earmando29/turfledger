@@ -441,6 +441,39 @@ const en = {
   'house.oneOffCountSingular': 'One-Off',
   'house.oneOffCountPlural': 'One-Offs',
   'house.allPaid': 'All Paid',
+
+  // Google Calendar–style Reschedule & Shared Property Edit
+  'route.editPropertyBtn': 'Edit House',
+  'route.rescheduleScopeLabel': 'Apply change to',
+  'route.scopeThisOnly': 'This visit only',
+  'route.scopeThisOnlyHint':
+    'Moves only this single stop; future recurring visits stay on their usual day.',
+  'route.scopeThisAndFuture': 'This & all future visits',
+  'route.scopeThisAndFutureHint':
+    'Updates the recurring schedule to the new weekday & frequency. Completed and paid history stays unchanged.',
+  'route.rescheduleFrequencyLabel': 'Recurring Frequency',
+  'route.seriesPreviewNote':
+    'Upcoming uncompleted stops will move to this new schedule; completed jobs are untouched.',
+  'modal.recurringScheduleSection': 'Recurring Lawn Schedule',
+  'modal.enableRecurringSchedule': 'Keep this property on a recurring schedule',
+  'modal.noRecurringSchedule': 'No recurring schedule (one-off / on-demand only)',
+  'modal.frequencyLabel': 'Frequency',
+  'modal.scheduleConfirmTitle': 'Confirm Schedule Change',
+  'modal.scheduleConfirmBody':
+    'Are you sure you want to change the recurring schedule for this property? Upcoming uncompleted stops will move to the new day and frequency. Completed and paid history will not be affected.',
+  'modal.scheduleConfirmBtn': 'Yes, Update Schedule',
+  'modal.scheduleGoBackBtn': 'Go Back',
+  'modal.loadingProperty': 'Loading property details…',
+
+  // Past-Date Guardrail & Risk Warning
+  'dateGuard.unlockPastToggle': 'Edit or log a past job date (advanced)',
+  'dateGuard.pastLockedError':
+    'Past dates are blocked by default. Enable "Edit or log a past job date" below only if you need to record or correct historical work.',
+  'dateGuard.riskTitle': 'Past Date Risk Warning',
+  'dateGuard.riskBody':
+    'Using a past date can alter historical job records, affect client balances/invoices, or shift recurring billing cycles. Only continue if you are intentionally recording or correcting past work.',
+  'dateGuard.riskConfirmCheckbox': 'I understand the risk — allow this past date',
+  'dateGuard.rainNoPast': 'Rain push destination must be today or a future date.',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -882,6 +915,39 @@ const es: Record<TranslationKey, string> = {
   'house.oneOffCountSingular': 'Trabajo único',
   'house.oneOffCountPlural': 'Trabajos únicos',
   'house.allPaid': 'Todo pagado',
+
+  // Google Calendar–style Reschedule & Shared Property Edit
+  'route.editPropertyBtn': 'Editar casa',
+  'route.rescheduleScopeLabel': 'Aplicar cambio a',
+  'route.scopeThisOnly': 'Solo esta visita',
+  'route.scopeThisOnlyHint':
+    'Mueve solo esta parada; las próximas visitas recurrentes siguen en su día normal.',
+  'route.scopeThisAndFuture': 'Esta y todas las futuras visitas',
+  'route.scopeThisAndFutureHint':
+    'Actualiza el horario recurrente al nuevo día y frecuencia. El historial completado y pagado no cambia.',
+  'route.rescheduleFrequencyLabel': 'Frecuencia recurrente',
+  'route.seriesPreviewNote':
+    'Las próximas visitas sin completar se moverán a este nuevo horario; los trabajos completados no cambian.',
+  'modal.recurringScheduleSection': 'Horario recurrente de corte',
+  'modal.enableRecurringSchedule': 'Mantener esta propiedad en horario recurrente',
+  'modal.noRecurringSchedule': 'Sin horario recurrente (solo trabajos únicos)',
+  'modal.frequencyLabel': 'Frecuencia',
+  'modal.scheduleConfirmTitle': 'Confirmar cambio de horario',
+  'modal.scheduleConfirmBody':
+    '¿Seguro que deseas cambiar el horario recurrente de esta propiedad? Las próximas visitas sin completar se moverán al nuevo día y frecuencia. El historial completado y pagado no se verá afectado.',
+  'modal.scheduleConfirmBtn': 'Sí, actualizar horario',
+  'modal.scheduleGoBackBtn': 'Volver',
+  'modal.loadingProperty': 'Cargando detalles de la propiedad…',
+
+  // Past-Date Guardrail & Risk Warning
+  'dateGuard.unlockPastToggle': 'Editar o registrar una fecha pasada (avanzado)',
+  'dateGuard.pastLockedError':
+    'Las fechas pasadas están bloqueadas por defecto. Activa "Editar o registrar una fecha pasada" abajo solo si necesitas corregir un trabajo anterior.',
+  'dateGuard.riskTitle': 'Advertencia de fecha pasada',
+  'dateGuard.riskBody':
+    'Usar una fecha pasada puede modificar registros históricos, afectar saldos o facturas del cliente, o mover el ciclo de visitas recurrentes. Continúa solo si estás registrando o corrigiendo trabajo anterior.',
+  'dateGuard.riskConfirmCheckbox': 'Entiendo el riesgo — usar esta fecha pasada',
+  'dateGuard.rainNoPast': 'La fecha de destino por lluvia debe ser hoy o una fecha futura.',
 };
 
 const dictionaries: Record<Locale, Record<TranslationKey, string>> = { en, es };

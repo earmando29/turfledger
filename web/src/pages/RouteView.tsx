@@ -37,9 +37,12 @@ import {
 import {
   addDaysLocal,
   api,
+  capitalizeLocalizedDate,
   dollarsToCents,
   formatCents,
+  nextDateForWeekday,
   toISODateLocal,
+  weekdayFromISODate,
   type JobStatus,
   type PaymentMethod,
   type RainPushBatch,
@@ -48,6 +51,8 @@ import {
   type ScheduleListItem,
 } from '../lib/api';
 import { MediaModal } from '../components/MediaModal';
+import { PropertyEditModal } from '../components/PropertyEditModal';
+import { GuardedDateInput, isPastDateBlocked } from '../components/GuardedDateInput';
 import { useI18n } from '../lib/i18n';
 import { openMapsNavigation, openPhoneCall, openSMS, shareTextSummary } from '../lib/platform';
 
@@ -78,6 +83,7 @@ export function ScheduleView() {
   const [weekStartISO, setWeekStartISO] = useState(() => startOfWeekISO(initialDay));
   const [selectedDayISO, setSelectedDayISOState] = useState(initialDay);
   const [editingRule, setEditingRule] = useState<ScheduleListItem | 'new' | null>(null);
+  const [editingRulePropertyId, setEditingRulePropertyId] = useState<string | null>(null);
 
   function syncScheduleURL(nextSub: 'week' | 'rules', nextDay: string) {
     const params = new URLSearchParams(window.location.search);
@@ -308,14 +314,24 @@ export function ScheduleView() {
                       <span>{formatCents(effectiveRate)}</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setEditingRule(rule)}
-                    className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1 shrink-0"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    {t('common.edit')}
-                  </button>
+                  <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditingRulePropertyId(rule.property_id)}
+                      className="h-9 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-slate-500" />
+                      {t('route.editPropertyBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingRule(rule)}
+                      className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Repeat className="h-3.5 w-3.5 text-[#14532d]" />
+                      {t('common.edit')}
+                    </button>
+                  </div>
                 </div>
               );
             })
@@ -332,6 +348,25 @@ export function ScheduleView() {
             setEditingRule(null);
             void qc.invalidateQueries({ queryKey: ['schedules'] });
             void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['client'] });
+          }}
+        />
+      )}
+
+      {editingRulePropertyId && (
+        <PropertyEditModal
+          propertyId={editingRulePropertyId}
+          confirmScheduleChanges
+          onClose={() => setEditingRulePropertyId(null)}
+          onSaved={() => {
+            setEditingRulePropertyId(null);
+            void qc.invalidateQueries({ queryKey: ['schedules'] });
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['client'] });
+            void qc.invalidateQueries({ queryKey: ['active-properties'] });
+            void qc.invalidateQueries({ queryKey: ['property-detail'] });
           }}
         />
       )}
@@ -417,6 +452,7 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
   const [quickPayHouse, setQuickPayHouse] = useState<HouseStopGroup | null>(null);
   const [addOnsJob, setAddOnsJob] = useState<RouteJobItem | null>(null);
   const [photosJob, setPhotosJob] = useState<RouteJobItem | null>(null);
+  const [editingPropertyId, setEditingPropertyId] = useState<string | null>(null);
   const [draggedPropId, setDraggedPropId] = useState<string | null>(null);
   const [copiedGateId, setCopiedGateId] = useState<string | null>(null);
   const [receiptToastId, setReceiptToastId] = useState<string | null>(null);
@@ -990,6 +1026,14 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
                       </button>
                     </>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setEditingPropertyId(house.propertyId)}
+                    className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-slate-500" />
+                    {t('route.editPropertyBtn')}
+                  </button>
                   {!isMultiTask && (
                     <>
                       <button
@@ -1425,6 +1469,28 @@ function DayRouteBoard({ dateISO, isToday }: { dateISO: string; isToday: boolean
           onMoved={() => {
             setReschedulingJob(null);
             void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['schedules'] });
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['client'] });
+            void qc.invalidateQueries({ queryKey: ['active-properties'] });
+            void qc.invalidateQueries({ queryKey: ['property-detail'] });
+          }}
+        />
+      )}
+
+      {editingPropertyId && (
+        <PropertyEditModal
+          propertyId={editingPropertyId}
+          confirmScheduleChanges
+          onClose={() => setEditingPropertyId(null)}
+          onSaved={() => {
+            setEditingPropertyId(null);
+            void qc.invalidateQueries({ queryKey: ['jobs'] });
+            void qc.invalidateQueries({ queryKey: ['schedules'] });
+            void qc.invalidateQueries({ queryKey: ['clients'] });
+            void qc.invalidateQueries({ queryKey: ['client'] });
+            void qc.invalidateQueries({ queryKey: ['active-properties'] });
+            void qc.invalidateQueries({ queryKey: ['property-detail'] });
           }}
         />
       )}
@@ -1495,13 +1561,23 @@ function RainPushModal({
   onPushed: () => void;
 }) {
   const { t } = useI18n();
-  const [toDate, setToDate] = useState(addDaysLocal(fromDate, 1));
+  const todayISO = toISODateLocal(new Date());
+  const [toDate, setToDate] = useState(() =>
+    addDaysLocal(fromDate >= todayISO ? fromDate : todayISO, 1),
+  );
   const [note, setNote] = useState(t('route.reasonDefault'));
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const rainPastBlocked = isPastDateBlocked({
+    value: toDate,
+    pastUnlocked: false,
+    pastRiskAccepted: false,
+  });
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (rainPastBlocked) return;
     setErr(null);
     setSaving(true);
     try {
@@ -1529,16 +1605,14 @@ function RainPushModal({
           }))}
         />
         {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
-        <div>
-          <label className="block text-sm font-semibold mb-1">{t('route.moveRemainingTo')}</label>
-          <input
-            type="date"
-            required
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
-          />
-        </div>
+        <GuardedDateInput
+          label={t('route.moveRemainingTo')}
+          value={toDate}
+          onChange={setToDate}
+          allowPastToggle={false}
+          pastUnlocked={false}
+          pastRiskAccepted={false}
+        />
         <div>
           <label className="block text-sm font-semibold mb-1">{t('route.reasonLabel')}</label>
           <input
@@ -1549,7 +1623,7 @@ function RainPushModal({
         </div>
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || rainPastBlocked}
           className="w-full h-12 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-semibold disabled:opacity-60"
         >
           {saving ? t('common.saving') : `${t('route.pushStopsBtn')} (${affectedJobs.length})`}
@@ -2009,18 +2083,66 @@ function RescheduleJobModal({
   onClose: () => void;
   onMoved: () => void;
 }) {
-  const { t } = useI18n();
-  const [newDate, setNewDate] = useState(addDaysLocal(job.scheduled_date.slice(0, 10), 1));
+  const { t, weekdays } = useI18n();
+  const isRecurring = Boolean(job.schedule_id);
+  const todayISO = toISODateLocal(new Date());
+  const [newDate, setNewDate] = useState(() => {
+    const next = addDaysLocal(job.scheduled_date.slice(0, 10), 1);
+    return next >= todayISO ? next : todayISO;
+  });
+  const [pastUnlocked, setPastUnlocked] = useState(false);
+  const [pastRiskAccepted, setPastRiskAccepted] = useState(false);
+  const [scope, setScope] = useState<'this_only' | 'this_and_future'>('this_only');
+  const [recurrenceKind, setRecurrenceKind] = useState<RecurrenceKind>(
+    job.recurrence_kind ?? 'weekly',
+  );
+  const [intervalDays, setIntervalDays] = useState(String(job.schedule_interval_days ?? 10));
   const [note, setNote] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const pastBlocked = isPastDateBlocked({
+    value: newDate,
+    pastUnlocked,
+    pastRiskAccepted,
+  });
+
+  const selectedWeekdayLabel = (() => {
+    const dow = weekdayFromISODate(newDate);
+    return dow != null ? weekdays[dow] : '';
+  })();
+
+  const cadencePreview = (() => {
+    const freq =
+      recurrenceKind === 'weekly'
+        ? t('sched.weekly')
+        : recurrenceKind === 'biweekly'
+          ? t('sched.biweekly')
+          : recurrenceKind === 'every_n_days'
+            ? `${t('sched.everyNDays')} (${intervalDays || '7'}d)`
+            : t('sched.monthly');
+    if ((recurrenceKind === 'weekly' || recurrenceKind === 'biweekly') && selectedWeekdayLabel) {
+      return `${freq} · ${selectedWeekdayLabel}`;
+    }
+    return `${freq} · ${newDate}`;
+  })();
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (pastBlocked) return;
     setErr(null);
     setSaving(true);
     try {
-      await api.rescheduleJob(job.id, { new_date: newDate, note });
+      await api.rescheduleJob(job.id, {
+        new_date: newDate,
+        note,
+        scope: isRecurring ? scope : 'this_only',
+        recurrence_kind: isRecurring && scope === 'this_and_future' ? recurrenceKind : undefined,
+        interval_days:
+          isRecurring && scope === 'this_and_future' && recurrenceKind === 'every_n_days'
+            ? Math.max(1, Number(intervalDays) || 7)
+            : undefined,
+      });
       onMoved();
     } catch (error) {
       setErr(error instanceof Error ? error.message : t('common.errorGeneric'));
@@ -2036,16 +2158,113 @@ function RescheduleJobModal({
           {job.client_name} — {job.address_line1}
         </p>
         {err && <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{err}</div>}
-        <div>
-          <label className="block text-sm font-semibold mb-1">{t('route.newDateLabel')}</label>
-          <input
-            type="date"
-            required
-            value={newDate}
-            onChange={(e) => setNewDate(e.target.value)}
-            className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
-          />
-        </div>
+        <GuardedDateInput
+          label={t('route.newDateLabel')}
+          value={newDate}
+          onChange={setNewDate}
+          pastUnlocked={pastUnlocked}
+          onPastUnlockedChange={setPastUnlocked}
+          pastRiskAccepted={pastRiskAccepted}
+          onPastRiskAcceptedChange={setPastRiskAccepted}
+        />
+
+        {isRecurring && (
+          <div className="space-y-2.5">
+            <label className="block text-sm font-semibold">{t('route.rescheduleScopeLabel')}</label>
+            <div className="space-y-2">
+              <label
+                className={`flex items-start gap-3 rounded-xl border-2 p-3 cursor-pointer transition ${
+                  scope === 'this_only'
+                    ? 'border-[#14532d] bg-emerald-50/70'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="reschedule_scope"
+                  value="this_only"
+                  checked={scope === 'this_only'}
+                  onChange={() => setScope('this_only')}
+                  className="mt-1 h-4 w-4 accent-[#14532d]"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#0f1f17]">{t('route.scopeThisOnly')}</div>
+                  <div className="text-xs text-slate-600 mt-0.5">{t('route.scopeThisOnlyHint')}</div>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-3 rounded-xl border-2 p-3 cursor-pointer transition ${
+                  scope === 'this_and_future'
+                    ? 'border-[#14532d] bg-emerald-50/70'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="reschedule_scope"
+                  value="this_and_future"
+                  checked={scope === 'this_and_future'}
+                  onChange={() => setScope('this_and_future')}
+                  className="mt-1 h-4 w-4 accent-[#14532d]"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#0f1f17]">
+                    {t('route.scopeThisAndFuture')}
+                  </div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    {t('route.scopeThisAndFutureHint')}
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            {scope === 'this_and_future' && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-emerald-950 mb-1">
+                      {t('route.rescheduleFrequencyLabel')}
+                    </label>
+                    <select
+                      value={recurrenceKind}
+                      onChange={(e) => setRecurrenceKind(e.target.value as RecurrenceKind)}
+                      className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm bg-white"
+                    >
+                      <option value="weekly">{t('sched.weekly')}</option>
+                      <option value="biweekly">{t('sched.biweekly')}</option>
+                      <option value="every_n_days">{t('sched.everyNDays')}</option>
+                      <option value="monthly">{t('sched.monthly')}</option>
+                    </select>
+                  </div>
+                  {recurrenceKind === 'every_n_days' && (
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-950 mb-1">
+                        {t('sched.intervalDays')}
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={intervalDays}
+                        onChange={(e) => setIntervalDays(e.target.value)}
+                        className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm font-mono bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-950">
+                  <Repeat className="h-3.5 w-3.5 text-[#14532d] shrink-0" />
+                  <span>{cadencePreview}</span>
+                </div>
+                <p className="text-[11px] text-emerald-900/90 leading-snug">
+                  {t('route.seriesPreviewNote')}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         <div>
           <label className="block text-sm font-semibold mb-1">{t('route.reasonLabel')}</label>
           <input
@@ -2056,7 +2275,7 @@ function RescheduleJobModal({
         </div>
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || pastBlocked}
           className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
         >
           {saving ? t('common.saving') : t('route.moveJobBtn')}
@@ -2095,13 +2314,22 @@ function OneOffJobModal({
     { key: 'preset:storm', label: t('oneOff.presetStormDebris'), usePropertyRate: false },
   ];
 
+  const todayISO = toISODateLocal(new Date());
   const [propertyId, setPropertyId] = useState('');
-  const [date, setDate] = useState(defaultDate);
+  const [date, setDate] = useState(() => (defaultDate >= todayISO ? defaultDate : todayISO));
+  const [pastUnlocked, setPastUnlocked] = useState(false);
+  const [pastRiskAccepted, setPastRiskAccepted] = useState(false);
   const [selectedService, setSelectedService] = useState<string>('preset:mow');
   const [customDescription, setCustomDescription] = useState('');
   const [priceDollars, setPriceDollars] = useState('65.00');
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const oneOffPastBlocked = isPastDateBlocked({
+    value: date,
+    pastUnlocked,
+    pastRiskAccepted,
+  });
 
   const catalogItems = catalogQuery.data?.items ?? [];
 
@@ -2142,6 +2370,7 @@ function OneOffJobModal({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (oneOffPastBlocked) return;
     const desc = resolveDescription();
     if (!desc) return;
     setErr(null);
@@ -2223,17 +2452,16 @@ function OneOffJobModal({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-sm font-semibold mb-1">{t('route.serviceDate')}</label>
-            <input
-              type="date"
-              required
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
-            />
-          </div>
+        <div className="space-y-3.5">
+          <GuardedDateInput
+            label={t('route.serviceDate')}
+            value={date}
+            onChange={setDate}
+            pastUnlocked={pastUnlocked}
+            onPastUnlockedChange={setPastUnlocked}
+            pastRiskAccepted={pastRiskAccepted}
+            onPastRiskAcceptedChange={setPastRiskAccepted}
+          />
           <div>
             <label className="block text-sm font-semibold mb-1">{t('route.priceDollars')}</label>
             <input
@@ -2249,7 +2477,7 @@ function OneOffJobModal({
         </div>
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || oneOffPastBlocked}
           className="w-full h-12 rounded-xl bg-violet-700 hover:bg-violet-800 text-white font-semibold disabled:opacity-60"
         >
           {saving ? t('common.saving') : t('route.createJobBtn')}
@@ -2276,6 +2504,8 @@ function ScheduleRuleModal({
     queryFn: api.listActiveProperties,
   });
 
+  const todayISO = toISODateLocal(new Date());
+  const baselineAnchor = initial?.anchor_date ? initial.anchor_date.slice(0, 10) : undefined;
   const [propertyId, setPropertyId] = useState(initial?.property_id ?? '');
   const [title, setTitle] = useState(initial?.title ?? t('sched.ruleTitlePlaceholder'));
   const [kind, setKind] = useState<RecurrenceKind>(initial?.recurrence_kind ?? 'weekly');
@@ -2284,8 +2514,10 @@ function ScheduleRuleModal({
     initial?.day_of_week != null ? String(initial.day_of_week) : String(new Date().getDay()),
   );
   const [anchorDate, setAnchorDate] = useState(
-    initial?.anchor_date ? initial.anchor_date.slice(0, 10) : defaultAnchor,
+    baselineAnchor ?? (defaultAnchor >= todayISO ? defaultAnchor : todayISO),
   );
+  const [pastUnlocked, setPastUnlocked] = useState(false);
+  const [pastRiskAccepted, setPastRiskAccepted] = useState(false);
   const [overrideDollars, setOverrideDollars] = useState(
     initial?.price_override_cents != null ? (initial.price_override_cents / 100).toFixed(2) : '',
   );
@@ -2293,8 +2525,31 @@ function ScheduleRuleModal({
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const rulePastBlocked = isPastDateBlocked({
+    value: anchorDate,
+    pastUnlocked,
+    pastRiskAccepted,
+    baselineValue: baselineAnchor,
+  });
+
+  function handleRuleDayChange(nextDay: string) {
+    setDayOfWeek(nextDay);
+    if (kind === 'weekly' || kind === 'biweekly') {
+      setAnchorDate(nextDateForWeekday(Number(nextDay), todayISO));
+    }
+  }
+
+  function handleRuleAnchorChange(nextISO: string) {
+    setAnchorDate(nextISO);
+    const dow = weekdayFromISODate(nextISO);
+    if (dow != null && (kind === 'weekly' || kind === 'biweekly')) {
+      setDayOfWeek(String(dow));
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (rulePastBlocked) return;
     setErr(null);
     setSaving(true);
     try {
@@ -2374,7 +2629,7 @@ function ScheduleRuleModal({
               <label className="block text-sm font-semibold mb-1">{t('sched.serviceWeekday')}</label>
               <select
                 value={dayOfWeek}
-                onChange={(e) => setDayOfWeek(e.target.value)}
+                onChange={(e) => handleRuleDayChange(e.target.value)}
                 className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base bg-white"
               >
                 {weekdays.map((w, idx) => (
@@ -2399,17 +2654,17 @@ function ScheduleRuleModal({
             </div>
           )}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-sm font-semibold mb-1">{t('sched.startAnchorDate')}</label>
-            <input
-              type="date"
-              required
-              value={anchorDate}
-              onChange={(e) => setAnchorDate(e.target.value)}
-              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base"
-            />
-          </div>
+        <div className="space-y-3.5">
+          <GuardedDateInput
+            label={t('sched.startAnchorDate')}
+            value={anchorDate}
+            onChange={handleRuleAnchorChange}
+            pastUnlocked={pastUnlocked}
+            onPastUnlockedChange={setPastUnlocked}
+            pastRiskAccepted={pastRiskAccepted}
+            onPastRiskAcceptedChange={setPastRiskAccepted}
+            baselineValue={baselineAnchor}
+          />
           <div>
             <label className="block text-sm font-semibold mb-1">{t('sched.priceOverride')}</label>
             <input
@@ -2434,7 +2689,7 @@ function ScheduleRuleModal({
         </label>
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || rulePastBlocked}
           className="w-full h-12 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-semibold disabled:opacity-60"
         >
           {saving ? t('common.saving') : initial ? t('sched.saveRule') : t('sched.createRule')}
@@ -2501,18 +2756,25 @@ function startOfWeekISO(isoDate: string): string {
 
 function formatFullDay(isoDate: string, locale: 'en' | 'es'): string {
   const [y, m, d] = isoDate.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(locale === 'es' ? 'es-US' : 'en-US', {
+  const raw = new Date(y, m - 1, d).toLocaleDateString(locale === 'es' ? 'es-US' : 'en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
   });
+  return capitalizeLocalizedDate(raw, locale);
 }
 
 function formatShortRange(startISO: string, endISO: string, locale: 'en' | 'es'): string {
   const loc = locale === 'es' ? 'es-US' : 'en-US';
   const [sy, sm, sd] = startISO.split('-').map(Number);
   const [ey, em, ed] = endISO.split('-').map(Number);
-  const s = new Date(sy, sm - 1, sd).toLocaleDateString(loc, { month: 'short', day: 'numeric' });
-  const e = new Date(ey, em - 1, ed).toLocaleDateString(loc, { month: 'short', day: 'numeric' });
+  const s = capitalizeLocalizedDate(
+    new Date(sy, sm - 1, sd).toLocaleDateString(loc, { month: 'short', day: 'numeric' }),
+    locale,
+  );
+  const e = capitalizeLocalizedDate(
+    new Date(ey, em - 1, ed).toLocaleDateString(loc, { month: 'short', day: 'numeric' }),
+    locale,
+  );
   return `${s} – ${e}`;
 }

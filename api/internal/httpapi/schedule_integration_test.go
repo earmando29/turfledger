@@ -213,4 +213,63 @@ func TestScheduleMaterializationRainPushAndPriceSnapshot(t *testing.T) {
 	if len(tomorrowJobs) != 1 || tomorrowJobs[0].ID != todayJobs[1].ID {
 		t.Fatalf("expected rain-pushed job on tomorrow's route, got %d jobs", len(tomorrowJobs))
 	}
+
+	// 8. Reschedule prop2's job with scope="this_and_future" + change cadence to biweekly (+2 days from today).
+	//    Verify old weekly occurrences are cleaned up, new biweekly (+14d) appears, and completed prop1 job is untouched!
+	newAnchor := today.AddDate(0, 0, 2)
+	newAnchorStr := newAnchor.Format("2006-01-02")
+	r = doReq(http.MethodPost, "/api/v1/jobs/"+todayJobs[1].ID.String()+"/reschedule", map[string]any{
+		"new_date":        newAnchorStr,
+		"scope":           "this_and_future",
+		"recurrence_kind": "biweekly",
+		"note":            "Client moved to every other week",
+	})
+	if r.Code != http.StatusOK {
+		t.Fatalf("series reschedule failed: %d %s", r.Code, r.Body.String())
+	}
+
+	// Next week on the OLD weekday should only have prop1 (NOT prop2)
+	oldNextWeek := listJobs(today.AddDate(0, 0, 7).Format("2006-01-02"))
+	for _, j := range oldNextWeek {
+		if j.PropertyID == prop2.ID {
+			t.Fatalf("stale future job for prop2 was not cleaned up on old weekday %s", today.AddDate(0, 0, 7).Format("2006-01-02"))
+		}
+	}
+
+	// +7 days from newAnchor should NOT have prop2 (because it is now biweekly!)
+	skippedBiweekly := listJobs(newAnchor.AddDate(0, 0, 7).Format("2006-01-02"))
+	for _, j := range skippedBiweekly {
+		if j.PropertyID == prop2.ID {
+			t.Fatalf("prop2 should not occur +7d after switching to biweekly")
+		}
+	}
+
+	// +14 days from newAnchor MUST have prop2!
+	nextBiweekly := listJobs(newAnchor.AddDate(0, 0, 14).Format("2006-01-02"))
+	foundBiweekly := false
+	for _, j := range nextBiweekly {
+		if j.PropertyID == prop2.ID {
+			foundBiweekly = true
+		}
+	}
+	if !foundBiweekly {
+		t.Fatalf("expected prop2 job on biweekly date %s", newAnchor.AddDate(0, 0, 14).Format("2006-01-02"))
+	}
+
+	// GET /api/v1/properties/{id} must return prop2 with synced default_service_day + biweekly schedule!
+	r = doReq(http.MethodGet, "/api/v1/properties/"+prop2.ID.String(), nil)
+	if r.Code != http.StatusOK {
+		t.Fatalf("get property failed: %d %s", r.Code, r.Body.String())
+	}
+	var propDetail struct {
+		Property  sqlc.Property          `json:"property"`
+		Schedules []sqlc.ServiceSchedule `json:"schedules"`
+	}
+	_ = json.Unmarshal(r.Body.Bytes(), &propDetail)
+	if len(propDetail.Schedules) != 1 || propDetail.Schedules[0].RecurrenceKind != sqlc.RecurrenceKindBiweekly {
+		t.Fatalf("expected 1 biweekly schedule on prop2, got %+v", propDetail.Schedules)
+	}
+	if propDetail.Property.DefaultServiceDay == nil || *propDetail.Property.DefaultServiceDay != int16(newAnchor.Weekday()) {
+		t.Fatalf("expected prop2 default_service_day=%d, got %v", newAnchor.Weekday(), propDetail.Property.DefaultServiceDay)
+	}
 }

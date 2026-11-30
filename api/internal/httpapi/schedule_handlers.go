@@ -445,6 +445,27 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	today := orgTodayDate(p.OrgTimezone)
+	if scheduleTimingChanged(before, updated) {
+		if err := q.DeleteFutureScheduledJobsForSchedule(r.Context(), sqlc.DeleteFutureScheduledJobsForScheduleParams{
+			OrganizationID: p.OrganizationID,
+			ScheduleID:     uuid.NullUUID{UUID: schedID, Valid: true},
+			FromDate:       pgDate(today),
+			ExcludeJobID:   uuid.NullUUID{},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to clear stale future scheduled jobs")
+			return
+		}
+	}
+
+	if updated.DayOfWeek != nil {
+		_ = q.UpdatePropertyDefaultServiceDay(r.Context(), sqlc.UpdatePropertyDefaultServiceDayParams{
+			OrganizationID:    p.OrganizationID,
+			ID:                updated.PropertyID,
+			DefaultServiceDay: updated.DayOfWeek,
+		})
+	}
+
 	_ = audit.Record(r.Context(), q, audit.Entry{
 		OrganizationID: p.OrganizationID,
 		ActorUserID:    uuid.NullUUID{UUID: p.UserID, Valid: true},
@@ -462,12 +483,42 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	today := orgTodayDate(p.OrgTimezone)
 	if updated.IsActive {
-		_ = s.materializeSchedulesForOrg(r.Context(), p.OrganizationID, p.OrgDefaultTaxBps, today, today.AddDate(0, 0, defaultHorizonDays))
+		winEnd := today.AddDate(0, 0, defaultHorizonDays)
+		if updated.AnchorDate.Valid && updated.AnchorDate.Time.AddDate(0, 0, defaultHorizonDays).After(winEnd) {
+			winEnd = updated.AnchorDate.Time.AddDate(0, 0, defaultHorizonDays)
+		}
+		_ = s.materializeSchedulesForOrg(r.Context(), p.OrganizationID, p.OrgDefaultTaxBps, today, winEnd)
 	}
 
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func scheduleTimingChanged(before, after sqlc.ServiceSchedule) bool {
+	if before.RecurrenceKind != after.RecurrenceKind || before.IsActive != after.IsActive {
+		return true
+	}
+	if before.AnchorDate.Valid != after.AnchorDate.Valid ||
+		(before.AnchorDate.Valid && !before.AnchorDate.Time.Equal(after.AnchorDate.Time)) {
+		return true
+	}
+	if (before.DayOfWeek == nil) != (after.DayOfWeek == nil) ||
+		(before.DayOfWeek != nil && *before.DayOfWeek != *after.DayOfWeek) {
+		return true
+	}
+	if (before.IntervalDays == nil) != (after.IntervalDays == nil) ||
+		(before.IntervalDays != nil && *before.IntervalDays != *after.IntervalDays) {
+		return true
+	}
+	if before.PausedUntil.Valid != after.PausedUntil.Valid ||
+		(before.PausedUntil.Valid && !before.PausedUntil.Time.Equal(after.PausedUntil.Time)) {
+		return true
+	}
+	if before.EffectiveUntil.Valid != after.EffectiveUntil.Valid ||
+		(before.EffectiveUntil.Valid && !before.EffectiveUntil.Time.Equal(after.EffectiveUntil.Time)) {
+		return true
+	}
+	return false
 }
 
 // ============================================================
@@ -820,8 +871,11 @@ func (s *Server) handleUpdateJobStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type rescheduleJobRequest struct {
-	NewDate string `json:"new_date"`
-	Note    string `json:"note"`
+	NewDate        string `json:"new_date"`
+	Note           string `json:"note"`
+	Scope          string `json:"scope"`           // "this_only" (default) | "this_and_future"
+	RecurrenceKind string `json:"recurrence_kind"` // optional override when scope == "this_and_future"
+	IntervalDays   *int32 `json:"interval_days"`   // optional override for every_n_days
 }
 
 func (s *Server) handleRescheduleJob(w http.ResponseWriter, r *http.Request) {
@@ -839,6 +893,14 @@ func (s *Server) handleRescheduleJob(w http.ResponseWriter, r *http.Request) {
 	newDate, err := parseDateParam(req.NewDate)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", "new_date (YYYY-MM-DD) is required")
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(req.Scope))
+	if scope == "" {
+		scope = "this_only"
+	}
+	if scope != "this_only" && scope != "this_and_future" {
+		writeError(w, http.StatusBadRequest, "validation_error", "scope must be this_only or this_and_future")
 		return
 	}
 
@@ -871,6 +933,153 @@ func (s *Server) handleRescheduleJob(w http.ResponseWriter, r *http.Request) {
 		OrganizationID: p.OrganizationID,
 		ScheduledDate:  pgDate(newDate),
 	})
+
+	if scope == "this_and_future" {
+		if !before.ScheduleID.Valid {
+			writeError(w, http.StatusBadRequest, "validation_error", "only recurring jobs support this_and_future rescheduling")
+			return
+		}
+		schedBefore, err := q.GetScheduleByID(r.Context(), sqlc.GetScheduleByIDParams{
+			OrganizationID: p.OrganizationID,
+			ID:             before.ScheduleID.UUID,
+		})
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not_found", "parent recurring schedule not found")
+			return
+		}
+
+		nextKind := schedBefore.RecurrenceKind
+		if strings.TrimSpace(req.RecurrenceKind) != "" {
+			parsedKind, ok := parseRecurrenceKind(req.RecurrenceKind)
+			if !ok {
+				writeError(w, http.StatusBadRequest, "validation_error", "recurrence_kind must be weekly, biweekly, every_n_days, or monthly")
+				return
+			}
+			nextKind = parsedKind
+		}
+
+		var nextInterval *int32
+		if nextKind == sqlc.RecurrenceKindEveryNDays {
+			if req.IntervalDays != nil {
+				nextInterval = req.IntervalDays
+			} else {
+				nextInterval = schedBefore.IntervalDays
+			}
+			if nextInterval == nil || *nextInterval <= 0 {
+				writeError(w, http.StatusBadRequest, "validation_error", "interval_days must be > 0 for every_n_days")
+				return
+			}
+		}
+
+		var nextDOW *int16
+		if nextKind == sqlc.RecurrenceKindWeekly || nextKind == sqlc.RecurrenceKindBiweekly {
+			dow := int16(newDate.Weekday())
+			nextDOW = &dow
+		}
+
+		cutoff := before.ScheduledDate.Time
+		if newDate.Before(cutoff) {
+			cutoff = newDate
+		}
+		if err := q.DeleteFutureScheduledJobsForSchedule(r.Context(), sqlc.DeleteFutureScheduledJobsForScheduleParams{
+			OrganizationID: p.OrganizationID,
+			ScheduleID:     before.ScheduleID,
+			FromDate:       pgDate(cutoff),
+			ExcludeJobID:   uuid.NullUUID{UUID: jobID, Valid: true},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to clear future recurring jobs")
+			return
+		}
+
+		hasAnchorConflict, _ := q.ExistsJobWithScheduleAnchor(r.Context(), sqlc.ExistsJobWithScheduleAnchorParams{
+			OrganizationID:     p.OrganizationID,
+			ScheduleID:         before.ScheduleID,
+			OriginalAnchorDate: pgDate(newDate),
+			ID:                 jobID,
+		})
+
+		var updated sqlc.Job
+		if !hasAnchorConflict {
+			updated, err = q.RescheduleJobWithAnchor(r.Context(), sqlc.RescheduleJobWithAnchorParams{
+				OrganizationID:     p.OrganizationID,
+				ID:                 jobID,
+				ScheduledDate:      pgDate(newDate),
+				OriginalAnchorDate: pgDate(newDate),
+				RouteOrder:         maxOrder + 10,
+			})
+		} else {
+			updated, err = q.RescheduleJob(r.Context(), sqlc.RescheduleJobParams{
+				OrganizationID: p.OrganizationID,
+				ID:             jobID,
+				ScheduledDate:  pgDate(newDate),
+				RouteOrder:     maxOrder + 10,
+			})
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to reschedule job")
+			return
+		}
+
+		schedAfter, err := q.UpdateSchedule(r.Context(), sqlc.UpdateScheduleParams{
+			OrganizationID:     p.OrganizationID,
+			ID:                 schedBefore.ID,
+			Title:              schedBefore.Title,
+			RecurrenceKind:     nextKind,
+			IntervalDays:       nextInterval,
+			DayOfWeek:          nextDOW,
+			AnchorDate:         pgDate(newDate),
+			PriceOverrideCents: schedBefore.PriceOverrideCents,
+			IsActive:           schedBefore.IsActive,
+			PausedUntil:        schedBefore.PausedUntil,
+			EffectiveUntil:     schedBefore.EffectiveUntil,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to update recurring schedule")
+			return
+		}
+
+		if nextDOW != nil {
+			_ = q.UpdatePropertyDefaultServiceDay(r.Context(), sqlc.UpdatePropertyDefaultServiceDayParams{
+				OrganizationID:    p.OrganizationID,
+				ID:                schedAfter.PropertyID,
+				DefaultServiceDay: nextDOW,
+			})
+		}
+
+		_ = audit.Record(r.Context(), q, audit.Entry{
+			OrganizationID: p.OrganizationID,
+			ActorUserID:    uuid.NullUUID{UUID: p.UserID, Valid: true},
+			ActorRole:      string(p.Role),
+			EntityType:     "schedule",
+			EntityID:       schedBefore.ID,
+			Action:         "schedule.series_rescheduled",
+			Before:         schedBefore,
+			After:          schedAfter,
+			Note:           strings.TrimSpace(req.Note),
+			IPAddress:      ClientIP(r, s.cfg.TrustedProxies),
+		})
+
+		if err := tx.Commit(r.Context()); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to commit series reschedule")
+			return
+		}
+
+		today := orgTodayDate(p.OrgTimezone)
+		winStart := today
+		if newDate.Before(winStart) {
+			winStart = newDate
+		}
+		winEnd := today.AddDate(0, 0, defaultHorizonDays)
+		if newDate.AddDate(0, 0, defaultHorizonDays).After(winEnd) {
+			winEnd = newDate.AddDate(0, 0, defaultHorizonDays)
+		}
+		if schedAfter.IsActive {
+			_ = s.materializeSchedulesForOrg(r.Context(), p.OrganizationID, p.OrgDefaultTaxBps, winStart, winEnd)
+		}
+
+		writeJSON(w, http.StatusOK, updated)
+		return
+	}
 
 	updated, err := q.RescheduleJob(r.Context(), sqlc.RescheduleJobParams{
 		OrganizationID: p.OrganizationID,
@@ -993,6 +1202,11 @@ func (s *Server) handleRainPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if fromDate.Equal(toDate) {
 		writeError(w, http.StatusBadRequest, "validation_error", "to_date must be different from from_date")
+		return
+	}
+	today := orgTodayDate(p.OrgTimezone)
+	if toDate.Before(today) {
+		writeError(w, http.StatusBadRequest, "validation_error", "rain push destination cannot be in the past")
 		return
 	}
 	note := strings.TrimSpace(req.Note)

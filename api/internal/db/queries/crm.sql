@@ -145,6 +145,12 @@ SET lat = $3,
     updated_at = now()
 WHERE organization_id = $1 AND id = $2;
 
+-- name: UpdatePropertyDefaultServiceDay :exec
+UPDATE properties
+SET default_service_day = $3,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2;
+
 -- ============================================================
 -- SERVICE CATALOG (ADD-ON PRESETS)
 -- ============================================================

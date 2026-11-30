@@ -392,6 +392,42 @@ func validatePropertyReq(req *upsertPropertyRequest) (sqlc.PropertyStatus, int32
 	return status, routeOrder, ""
 }
 
+func (s *Server) handleGetProperty(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	propID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid property id")
+		return
+	}
+	prop, err := s.queries.GetPropertyByID(r.Context(), sqlc.GetPropertyByIDParams{
+		OrganizationID: p.OrganizationID,
+		ID:             propID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "property not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to load property")
+		return
+	}
+	schedules, err := s.queries.ListSchedulesByProperty(r.Context(), sqlc.ListSchedulesByPropertyParams{
+		OrganizationID: p.OrganizationID,
+		PropertyID:     propID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to load property schedules")
+		return
+	}
+	if schedules == nil {
+		schedules = []sqlc.ServiceSchedule{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"property":  prop,
+		"schedules": schedules,
+	})
+}
+
 func (s *Server) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
 	clientID, err := uuid.Parse(chi.URLParam(r, "id"))

@@ -804,6 +804,24 @@ func (q *Queries) UpdatePropertyCoords(ctx context.Context, arg UpdatePropertyCo
 	return err
 }
 
+const updatePropertyDefaultServiceDay = `-- name: UpdatePropertyDefaultServiceDay :exec
+UPDATE properties
+SET default_service_day = $3,
+    updated_at = now()
+WHERE organization_id = $1 AND id = $2
+`
+
+type UpdatePropertyDefaultServiceDayParams struct {
+	OrganizationID    uuid.UUID `json:"organization_id"`
+	ID                uuid.UUID `json:"id"`
+	DefaultServiceDay *int16    `json:"default_service_day"`
+}
+
+func (q *Queries) UpdatePropertyDefaultServiceDay(ctx context.Context, arg UpdatePropertyDefaultServiceDayParams) error {
+	_, err := q.db.Exec(ctx, updatePropertyDefaultServiceDay, arg.OrganizationID, arg.ID, arg.DefaultServiceDay)
+	return err
+}
+
 const updateServiceCatalogItem = `-- name: UpdateServiceCatalogItem :one
 UPDATE service_catalog
 SET name = $3,

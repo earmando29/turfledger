@@ -45,6 +45,7 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeactivateServiceCatalogItem(ctx context.Context, arg DeactivateServiceCatalogItemParams) (ServiceCatalog, error)
+	DeleteFutureScheduledJobsForSchedule(ctx context.Context, arg DeleteFutureScheduledJobsForScheduleParams) error
 	// ============================================================
 	// JOB LINE ITEMS & TOTAL RECALCULATION
 	// ============================================================
@@ -53,6 +54,7 @@ type Querier interface {
 	DisableUserTOTP(ctx context.Context, id uuid.UUID) error
 	DismissImportResolution(ctx context.Context, arg DismissImportResolutionParams) (ImportResolutionItem, error)
 	EnableUserTOTP(ctx context.Context, id uuid.UUID) error
+	ExistsJobWithScheduleAnchor(ctx context.Context, arg ExistsJobWithScheduleAnchorParams) (bool, error)
 	ExportOrgCatalog(ctx context.Context, organizationID uuid.UUID) ([]ServiceCatalog, error)
 	// ============================================================
 	// PER-ORG BACKUP EXPORT QUERIES
@@ -120,6 +122,7 @@ type Querier interface {
 	// SERVICE SCHEDULES (RECURRING RULES)
 	// ============================================================
 	ListSchedulesByOrg(ctx context.Context, organizationID uuid.UUID) ([]ListSchedulesByOrgRow, error)
+	ListSchedulesByProperty(ctx context.Context, arg ListSchedulesByPropertyParams) ([]ServiceSchedule, error)
 	// ============================================================
 	// SERVICE CATALOG (ADD-ON PRESETS)
 	// ============================================================
@@ -131,6 +134,7 @@ type Querier interface {
 	// ============================================================
 	MaterializeJobFromSchedule(ctx context.Context, arg MaterializeJobFromScheduleParams) (Job, error)
 	RescheduleJob(ctx context.Context, arg RescheduleJobParams) (Job, error)
+	RescheduleJobWithAnchor(ctx context.Context, arg RescheduleJobWithAnchorParams) (Job, error)
 	RevokeAllUserSessions(ctx context.Context, userID uuid.UUID) error
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SaveIdempotencyKey(ctx context.Context, arg SaveIdempotencyKeyParams) error
@@ -145,6 +149,7 @@ type Querier interface {
 	UpdateMediaAttachment(ctx context.Context, arg UpdateMediaAttachmentParams) (MediaAttachment, error)
 	UpdateProperty(ctx context.Context, arg UpdatePropertyParams) (Property, error)
 	UpdatePropertyCoords(ctx context.Context, arg UpdatePropertyCoordsParams) error
+	UpdatePropertyDefaultServiceDay(ctx context.Context, arg UpdatePropertyDefaultServiceDayParams) error
 	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (ServiceSchedule, error)
 	UpdateServiceCatalogItem(ctx context.Context, arg UpdateServiceCatalogItemParams) (ServiceCatalog, error)
 	UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error

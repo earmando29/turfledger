@@ -99,6 +99,7 @@ func (s *Server) routes() {
 				owner.Post("/clients/{id}/archive", s.handleArchiveClient)
 
 				owner.Get("/properties/active", s.handleListActiveProperties)
+				owner.Get("/properties/{id}", s.handleGetProperty)
 				owner.Post("/clients/{id}/properties", s.handleCreateProperty)
 				owner.Patch("/properties/{id}", s.handleUpdateProperty)
 				owner.Post("/properties/{id}/archive", s.handleArchiveProperty)
